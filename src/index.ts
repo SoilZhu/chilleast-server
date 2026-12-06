@@ -1,0 +1,50 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import type { Env } from './env';
+import { CampusError, errorJson, okJson } from './core/errors';
+import { authRoutes } from './domains/auth/routes';
+
+const app = new Hono<{ Bindings: Env }>();
+
+app.use(
+  '*',
+  cors({
+    origin: '*',
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Client-Session'],
+    exposeHeaders: ['X-Client-Session'],
+  }),
+);
+
+app.onError((err, c) => {
+  if (err instanceof CampusError) {
+    return errorJson(c, err.status, err.code, err.message);
+  }
+  const message = err instanceof Error ? err.message : 'Internal server error';
+  return errorJson(c, 500, 'internal_error', message);
+});
+
+app.notFound((c) => errorJson(c, 404, 'not_found', `Route not found: ${c.req.path}`));
+
+app.get('/health', (c) =>
+  okJson(c, {
+    status: 'ok',
+    service: c.env.SERVICE_NAME ?? 'chilleast_server',
+  }),
+);
+
+for (const path of ['/api/health', '/api', '/api/']) {
+  app.get(path, (c) =>
+    okJson(c, {
+      status: 'ok',
+      service: c.env.SERVICE_NAME ?? 'chilleast_server',
+      version: '1.0.0',
+      stateless: true,
+      sessionKeyConfigured: Boolean(c.env.SESSION_KEY && c.env.SESSION_KEY.length >= 32),
+    }),
+  );
+}
+
+app.route('/api/auth', authRoutes);
+
+export default app;
