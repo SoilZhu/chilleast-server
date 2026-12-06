@@ -33,9 +33,22 @@ xgxtRoutes.get('/leave/duration', async (c) => {
 });
 
 xgxtRoutes.post('/leave', async (c) => {
-  const body = await c.req.json<{ fields?: Record<string, string> }>();
+  const body = await c.req.json<{
+    fields?: Record<string, string>;
+    attachmentBase64?: string;
+    attachmentFilename?: string;
+  }>();
   if (!body.fields) throw new BadRequestError('缺少 fields 参数', 'bad_request');
-  return okJson(c, await submitLeave(c.get('session'), body.fields));
+  return okJson(
+    c,
+    await submitLeave(
+      c.get('session'),
+      body.fields,
+      body.attachmentBase64
+        ? { base64: body.attachmentBase64, filename: body.attachmentFilename }
+        : undefined,
+    ),
+  );
 });
 
 xgxtRoutes.post('/leave/delete', async (c) => {
@@ -55,7 +68,7 @@ xgxtRoutes.get('/questionnaires/detail', async (c) => {
 });
 
 xgxtRoutes.post('/questionnaires/submit', async (c) => {
-  const body = await c.req.json<{ answers?: Record<string, unknown> }>();
+  const body = await c.req.json<{ answers?: Record<string, unknown>; ks_jgdm?: string }>();
   if (!body.answers) throw new BadRequestError('缺少 answers 参数', 'bad_request');
-  return okJson(c, await submitQuestionnaire(c.get('session'), body.answers));
+  return okJson(c, await submitQuestionnaire(c.get('session'), body.answers, body.ks_jgdm ?? ''));
 });

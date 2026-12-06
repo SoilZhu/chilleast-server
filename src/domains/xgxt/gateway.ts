@@ -1,8 +1,8 @@
+import { base64ToBytes } from '../../core/crypto';
 import { CampusEndpoints } from '../../core/endpoints';
-import { NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
+import { CampusError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
 import { exchangeCasTicket } from '../auth/gateway';
-import { parseLeaveRecordsJson, type LeaveRecord } from './parser';
 
 const XGXT_BASE = CampusEndpoints.xgxtBaseUrl;
 
@@ -114,11 +114,60 @@ export async function calculateLeaveDuration(
 export async function submitLeave(
   session: SessionContext,
   fields: Record<string, string>,
+  attachment?: { base64: string; filename?: string },
 ): Promise<unknown> {
-  return xgxtRequest(session, 'POST', '/content/student/leave/apply_stu', {
-    form: fields,
-    retryOnRedirect: false,
-  });
+  await ensureXgxtSession(session);
+  const url = `${XGXT_BASE}/content/student/leave/apply_stu?_t_s_=${Date.now()}`;
+  let data: unknown;
+  if (attachment?.base64) {
+    const bytes = base64ToBytes(attachment.base64);
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      form.append(k, v);
+    }
+    form.append(
+      'pathFile',
+      new Blob([bytes.buffer as ArrayBuffer], { type: 'application/octet-stream' }),
+      attachment.filename || 'attachment',
+    );
+    const cookieHeader = session.cookieJar.cookieHeaderFor(new URL(url));
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: CampusEndpoints.xgxtWapUrl,
+      },
+      body: form,
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (res.status === 302 || res.status === 401) {
+      throw new SessionExpiredError('学工系统登录已过期，请重新登录');
+    }
+    if (!res.ok) {
+      throw new NetworkFailureError(`学工系统请求失败: HTTP ${res.status}`);
+    }
+    try {
+      data = await res.json();
+    } catch {
+      throw new UpstreamChangedError('学工系统返回非 JSON 响应');
+    }
+  } else {
+    data = await xgxtRequest(session, 'POST', `/content/student/leave/apply_stu?_t_s_=${Date.now()}`, {
+      form: fields,
+      retryOnRedirect: false,
+    });
+  }
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    const map = data as Record<string, unknown>;
+    if (map.result !== true) {
+      const errors = Array.isArray(map.errorInfoList) ? map.errorInfoList : [];
+      const msg = errors[0] != null ? String(errors[0]) : String(map.msg ?? '提交失败，请稍后重试');
+      throw new CampusError(msg, 400, 'xgxt_submit_failed');
+    }
+  }
+  return data;
 }
 
 export async function deleteLeave(session: SessionContext, id: string): Promise<unknown> {
@@ -159,17 +208,39 @@ export async function fetchQuestionnaireDetail(session: SessionContext, id: stri
 export async function submitQuestionnaire(
   session: SessionContext,
   answers: Record<string, unknown>,
+  jgM = '',
 ): Promise<unknown> {
   const entries: Array<[string, string]> = [];
   for (const [k, v] of Object.entries(answers)) {
     if (Array.isArray(v)) {
-      for (const item of v) entries.push([k, String(item)]);
+      if (v.length === 0) {
+        entries.push([k, '']);
+      } else {
+        for (const item of v) entries.push([k, String(item)]);
+      }
     } else if (v != null) {
       entries.push([k, String(v)]);
+    } else {
+      entries.push([k, '']);
     }
   }
-  return xgxtRequest(session, 'POST', '/content/fwk/wjdc/stu/ks_sj/submit', {
+  if (!('ks_jgdm' in answers)) entries.push(['ks_jgdm', jgM]);
+  if (!('wzDz' in answers)) entries.push(['wzDz', '']);
+  if (!('wzZb' in answers)) entries.push(['wzZb', '']);
+  if (!('wzLy' in answers)) entries.push(['wzLy', '']);
+  if (!('operationType' in answers)) entries.push(['operationType', '']);
+
+  const res = await xgxtRequest(session, 'POST', `/content/fwk/wjdc/stu/ks_sj/submit?_t_s_=${Date.now()}`, {
     form: entries,
     retryOnRedirect: false,
   });
+  if (res && typeof res === 'object' && !Array.isArray(res)) {
+    const map = res as Record<string, unknown>;
+    if (map.result !== true) {
+      const errors = Array.isArray(map.errorInfoList) ? map.errorInfoList : [];
+      const msg = errors[0] != null ? String(errors[0]) : String(map.msg ?? '提交失败，请稍后重试');
+      throw new CampusError(msg, 400, 'xgxt_questionnaire_submit_failed');
+    }
+  }
+  return res;
 }

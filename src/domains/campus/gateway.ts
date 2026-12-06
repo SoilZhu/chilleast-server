@@ -302,17 +302,20 @@ export async function fetchCampusCardRecords(
 // ============================================================================
 
 export async function fetchDormitoryInfo(session: SessionContext): Promise<DormitoryInfo> {
-  const bedUrl = `${CampusEndpoints.dormitoryBaseUrl}/wap/menu/gygl/ssap/client/stu/wyDorm`;
-  let res = await session.http.get(bedUrl, {
-    headers: { 'User-Agent': CampusEndpoints.chaoxingUserAgent },
-  });
+  const getBed = () =>
+    session.http.get(`${CampusEndpoints.dormitoryBaseUrl}/wap/menu/gygl/ssap/client/stu/wyDorm?_t_s_=${Date.now()}`, {
+      followRedirects: false,
+      headers: {
+        'User-Agent': CampusEndpoints.chaoxingUserAgent,
+        Referer: `${CampusEndpoints.dormitoryBaseUrl}/wap/main/welcome`,
+      },
+    });
+  let res = await getBed();
   if (!isBedHtmlValid(res.statusCode, res.body)) {
     await session.http.get(DORM_OAUTH_URL, {
       headers: { 'User-Agent': CampusEndpoints.chaoxingUserAgent },
     });
-    res = await session.http.get(bedUrl, {
-      headers: { 'User-Agent': CampusEndpoints.chaoxingUserAgent },
-    });
+    res = await getBed();
     if (!isBedHtmlValid(res.statusCode, res.body)) {
       throw new SessionExpiredError('宿舍信息会话已过期，请重新登录');
     }

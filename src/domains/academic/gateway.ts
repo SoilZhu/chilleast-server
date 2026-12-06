@@ -161,8 +161,8 @@ export async function queryClassrooms(
   const url = new URL(`${CampusEndpoints.ydjwxtBaseUrl}/njwhd/student/getIdleClassroom`);
   url.searchParams.set('date', params.date);
   url.searchParams.set('nodeId', params.nodeId);
-  if (params.buildingId) url.searchParams.set('jxlid', params.buildingId);
-  if (params.roomTypeCode) url.searchParams.set('jslx', params.roomTypeCode);
+  if (params.buildingId) url.searchParams.set('buildingId', params.buildingId);
+  if (params.roomTypeCode) url.searchParams.set('fjxsjdm', params.roomTypeCode);
 
   const map = await ydjwxtPost(session, url.toString(), '查询空教室');
   if (String(map.code ?? '') !== '1') {
