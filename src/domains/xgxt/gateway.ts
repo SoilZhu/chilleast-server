@@ -56,23 +56,37 @@ async function xgxtRequest(
 }
 
 export async function fetchLeaveList(session: SessionContext): Promise<LeaveRecord[]> {
-  const data = (await xgxtRequest(session, 'POST', '/wap/qjsq/applyStuList', {
-    form: { iDisplayStart: '0', iDisplayLength: '50' },
+  const qs = new URLSearchParams({
+    bSortable_0: 'false',
+    bSortable_1: 'false',
+    iSortingCols: '1',
+    iDisplayStart: '0',
+    iDisplayLength: '50',
+    iSortCol_0: '3',
+    sSortDir_0: 'desc',
+    _t_s_: String(Date.now()),
+  });
+  const data = (await xgxtRequest(session, 'GET', `/content/tabledata/student/leave/apply_stu?${qs}`, {
     retryOnRedirect: true,
   })) as Record<string, unknown>;
   return parseLeaveRecordsJson(data);
 }
 
 export async function fetchLeaveDetail(session: SessionContext, id: string): Promise<unknown> {
-  return xgxtRequest(session, 'GET', `/wap/qjsq/applyStuDetail?sqid=${encodeURIComponent(id)}`, {
+  return xgxtRequest(session, 'GET', `/content/student/leave/apply_stu/${encodeURIComponent(id)}`, {
     retryOnRedirect: true,
   });
 }
 
 export async function fetchLeaveTypes(session: SessionContext): Promise<unknown> {
+  const ts = String(Date.now());
   const [types, regions] = await Promise.all([
-    xgxtRequest(session, 'GET', '/wap/qjsq/getQjlx', { retryOnRedirect: true }),
-    xgxtRequest(session, 'GET', '/wap/qjsq/getRegionTree', { retryOnRedirect: true }).catch(() => []),
+    xgxtRequest(session, 'GET', `/content/json/selects?name=MsDict&paramValue=DM_SF_QJLX&_t_s_=${ts}`, {
+      retryOnRedirect: true,
+    }),
+    xgxtRequest(session, 'GET', `/content/json/selects/wap/ssx?xian_allow_empty=0&_t_s_=${ts}`, {
+      retryOnRedirect: true,
+    }).catch(() => []),
   ]);
   return { types, regions };
 }
@@ -82,8 +96,12 @@ export async function calculateLeaveDuration(
   start: string,
   end: string,
 ): Promise<unknown> {
-  return xgxtRequest(session, 'POST', '/wap/qjsq/calculateDuration', {
-    form: { qjkssj: start, qjjssj: end },
+  const qs = new URLSearchParams({
+    kssj: start,
+    jssj: end,
+    _t_s_: String(Date.now()),
+  });
+  return xgxtRequest(session, 'GET', `/content/student/leave/calculate?${qs}`, {
     retryOnRedirect: true,
   });
 }
@@ -92,25 +110,43 @@ export async function submitLeave(
   session: SessionContext,
   fields: Record<string, string>,
 ): Promise<unknown> {
-  return xgxtRequest(session, 'POST', '/wap/qjsq/saveApply', {
+  return xgxtRequest(session, 'POST', '/content/student/leave/apply_stu', {
     form: fields,
     retryOnRedirect: false,
   });
 }
 
 export async function deleteLeave(session: SessionContext, id: string): Promise<unknown> {
-  return xgxtRequest(session, 'POST', '/wap/qjsq/deleteApply', {
+  return xgxtRequest(session, 'POST', '/content/student/leave/apply_stu/del', {
     form: { sqid: id },
     retryOnRedirect: false,
   });
 }
 
 export async function fetchQuestionnaires(session: SessionContext): Promise<unknown> {
-  return xgxtRequest(session, 'GET', '/wap/wjdc/list', { retryOnRedirect: true });
+  const qs = new URLSearchParams({
+    bSortable_0: 'false',
+    bSortable_1: 'false',
+    iSortingCols: '1',
+    iDisplayStart: '0',
+    iDisplayLength: '50',
+    iSortCol_0: '3',
+    sSortDir_0: 'desc',
+    _t_s_: String(Date.now()),
+  });
+  const data = (await xgxtRequest(session, 'GET', `/content/tabledata/fwk/wjdc/stu/xs_wjdc?${qs}`, {
+    retryOnRedirect: true,
+  })) as Record<string, unknown>;
+  return Array.isArray(data.aaData) ? data.aaData : [];
 }
 
 export async function fetchQuestionnaireDetail(session: SessionContext, id: string): Promise<unknown> {
-  return xgxtRequest(session, 'GET', `/wap/wjdc/detail?id=${encodeURIComponent(id)}`, {
+  const qs = new URLSearchParams({
+    tasktime: id,
+    busType: '',
+    _t_s_: String(Date.now()),
+  });
+  return xgxtRequest(session, 'GET', `/content/json/fwk/wjdc/stu/ks_sj/sjvo?${qs}`, {
     retryOnRedirect: true,
   });
 }
@@ -127,7 +163,7 @@ export async function submitQuestionnaire(
       entries.push([k, String(v)]);
     }
   }
-  return xgxtRequest(session, 'POST', '/wap/wjdc/submit', {
+  return xgxtRequest(session, 'POST', '/content/fwk/wjdc/stu/ks_sj/submit', {
     form: entries,
     retryOnRedirect: false,
   });

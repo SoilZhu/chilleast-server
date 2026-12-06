@@ -3,9 +3,10 @@ import { CampusEndpoints } from '../../core/endpoints';
 import { BadRequestError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import { decodeGbkBytes, encodeGbkForm } from '../../core/gbk';
 import type { SessionContext } from '../../core/session';
-import { exchangeCasTicket } from '../auth/gateway';
 
 const SUN_BASE = CampusEndpoints.sunBaseUrl;
+const SUN_OAUTH_URL =
+  'https://sso.hunau.edu.cn/cas/oauth2.0/authorize?response_type=code&client_secret=trusfort&client_id=yg1000002&redirect_uri=http://sun.hunau.edu.cn/OAuthLogin.aspx';
 
 const COMPOUND_SURNAMES = [
   '欧阳', '太史', '端木', '上官', '司马', '东方', '独孤', '南宫', '万俟', '闻人',
@@ -122,10 +123,13 @@ export function parseSunshineFormHtml(html: string): {
 
 async function ensureSunshineSession(session: SessionContext, force = false): Promise<void> {
   if (!force && session.cookieJar.getCookieValue('ASP.NET_SessionId', 'sun.hunau.edu.cn')) return;
-  await exchangeCasTicket(session.http, {
-    serviceUri: `${SUN_BASE}/`,
-    expectedHost: 'sun.hunau.edu.cn',
+  const res = await session.http.get(SUN_OAUTH_URL, {
+    followRedirects: true,
+    maxRedirects: 10,
   });
+  if (res.finalUri.hostname === 'sso.hunau.edu.cn' && res.body.includes('cas/login')) {
+    throw new SessionExpiredError('阳光服务统一认证已过期，请重新登录');
+  }
 }
 
 async function sunGetGbk(session: SessionContext, path: string): Promise<string> {

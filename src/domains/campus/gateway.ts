@@ -16,7 +16,7 @@ import {
 
 const FIN_SERV_BASE = CampusEndpoints.finServBaseUrl;
 const FIN_SERV_OAUTH_URL =
-  'https://auth.chaoxing.com/connect/oauth2/authorize?appid=2a2666e5aa4c4f44a502d47451b11216&redirect_uri=https%3A%2F%2Ffin-serv.hunau.edu.cn%2Fapp%2FopenHomePage&response_type=code&scope=snsapi_base&state=128516';
+  'https://auth.chaoxing.com/connect/oauth2/authorize?appid=5f1cdbd2506748a8a1d7cbe737e40d32&redirect_uri=http%3A%2F%2Ffin-serv.hunau.edu.cn%2Fhomecx%2FopenCXOAuthPage%3Furltype%3D1%26appId%3D5f1cdbd2506748a8a1d7cbe737e40d32%26appKey%3D8VT2Ov83Vv12M8ZC%26uid%3D22073114%26fidEnc%3Da915b52ee0aa18ad%26mappId%3D4556968%26formid%3Dnull&response_type=code&scope=snsapi_base&state=128516';
 const DORM_OAUTH_URL =
   'https://auth.chaoxing.com/connect/oauth2/authorize?appid=38dd1e4799a442628765c36f825e9a31&redirect_uri=https%3A%2F%2Fgy.hunau.edu.cn%2Fapp%2Fcontent%2Fmain%2Fsitemap%3FappId%3D38dd1e4799a442628765c36f825e9a31%26appKey%3DYnh108tM4EO5412U%26uid%3D22073114%26fidEnc%3Da915b52ee0aa18ad%26mappId%3D7710759%26formid%3D&response_type=code&scope=snsapi_base&state=128516';
 const FACTORY_CODE = 'E013';

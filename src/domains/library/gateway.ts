@@ -32,7 +32,13 @@ async function officeGetJson(
   isRetry = false,
 ): Promise<Record<string, unknown>> {
   await ensureSeatSession(session, isRetry);
-  const res = await session.http.get(url, { headers: { 'User-Agent': MOBILE_UA } });
+  const res = await session.http.get(url, {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/index?fidEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`${defaultError}: HTTP ${res.statusCode}`);
   }
@@ -49,7 +55,7 @@ async function officeGetJson(
 export async function fetchLibrarySeatsIndex(session: SessionContext): Promise<unknown> {
   const map = await officeGetJson(
     session,
-    `${OFFICE_BASE}/data/apps/seat/index?deptIdEnc=${DEPT_ID_ENC}`,
+    `${OFFICE_BASE}/data/apps/seat/index?fidEnc=${DEPT_ID_ENC}&r=${Date.now()}`,
     '获取图书馆座位主页失败',
   );
   return map.data ?? map;
@@ -58,7 +64,7 @@ export async function fetchLibrarySeatsIndex(session: SessionContext): Promise<u
 export async function fetchLibraryRooms(session: SessionContext, day: string): Promise<unknown> {
   const map = await officeGetJson(
     session,
-    `${OFFICE_BASE}/data/apps/seat/room/list?deptIdEnc=${DEPT_ID_ENC}&day=${encodeURIComponent(day)}`,
+    `${OFFICE_BASE}/data/apps/seat/room/list?fidEnc=${DEPT_ID_ENC}&day=${encodeURIComponent(day)}`,
     '获取阅览室列表失败',
   );
   const data = (map.data ?? {}) as Record<string, unknown>;

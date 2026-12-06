@@ -154,7 +154,7 @@ async function repairRpc(
   const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   const stamp = computeRepairStamp(payload);
 
-  const res = await session.http.request('POST', `${REPAIRS_BASE}/relax/jsonrpc`, {
+  const res = await session.http.request('POST', `${REPAIRS_BASE}/relax/mobile/rpc`, {
     headers: {
       'Content-Type': 'application/json',
       'X-Stamp': stamp,
