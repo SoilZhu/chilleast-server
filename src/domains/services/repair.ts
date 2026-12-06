@@ -131,7 +131,7 @@ export function parseRepairOrdersResponse(json: Record<string, unknown>): { orde
 }
 
 export function computeRepairStamp(body: string, nowMs = Date.now()): string {
-  const hexTs = Math.floor(nowMs / 1000).toString(16);
+  const hexTs = nowMs.toString(16);
   const sig = md5Hex(`jsonrpc: ${body}`);
   return `${sig}${hexTs}`;
 }
@@ -174,11 +174,15 @@ async function repairRpc(
 
   if (
     res.statusCode === 401 ||
+    res.statusCode === 403 ||
     res.statusCode === 302 ||
     res.finalUri.hostname === 'sso.hunau.edu.cn' ||
     res.body.includes('cas/login')
   ) {
     if (!isRetry) return repairRpc(session, method, params, true);
+    if (res.statusCode === 403) {
+      throw new CampusError('报修平台拒绝访问 (HTTP 403)', 403, 'forbidden');
+    }
     throw new SessionExpiredError('报修平台登录已过期');
   }
   if (res.statusCode !== 200) {

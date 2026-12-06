@@ -55,7 +55,7 @@ async function xgxtRequest(
   }
 }
 
-export async function fetchLeaveList(session: SessionContext): Promise<LeaveRecord[]> {
+export async function fetchLeaveList(session: SessionContext): Promise<unknown[]> {
   const qs = new URLSearchParams({
     bSortable_0: 'false',
     bSortable_1: 'false',
@@ -69,13 +69,18 @@ export async function fetchLeaveList(session: SessionContext): Promise<LeaveReco
   const data = (await xgxtRequest(session, 'GET', `/content/tabledata/student/leave/apply_stu?${qs}`, {
     retryOnRedirect: true,
   })) as Record<string, unknown>;
-  return parseLeaveRecordsJson(data);
+  return Array.isArray(data.aaData) ? data.aaData : [];
 }
 
 export async function fetchLeaveDetail(session: SessionContext, id: string): Promise<unknown> {
-  return xgxtRequest(session, 'GET', `/content/student/leave/apply_stu/${encodeURIComponent(id)}`, {
-    retryOnRedirect: true,
-  });
+  return xgxtRequest(
+    session,
+    'GET',
+    `/content/student/leave/apply_stu/${encodeURIComponent(id)}?_t_s_=${Date.now()}`,
+    {
+      retryOnRedirect: true,
+    },
+  );
 }
 
 export async function fetchLeaveTypes(session: SessionContext): Promise<unknown> {
@@ -117,8 +122,8 @@ export async function submitLeave(
 }
 
 export async function deleteLeave(session: SessionContext, id: string): Promise<unknown> {
-  return xgxtRequest(session, 'POST', '/content/student/leave/apply_stu/del', {
-    form: { sqid: id },
+  return xgxtRequest(session, 'POST', `/content/student/leave/apply_stu/del?_t_s_=${Date.now()}`, {
+    form: { dm: id },
     retryOnRedirect: false,
   });
 }
