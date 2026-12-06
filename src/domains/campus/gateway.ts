@@ -25,10 +25,61 @@ async function ensureFinServOpenId(session: SessionContext, force = false): Prom
   if (!force && session.state.finServ?.openid) {
     return session.state.finServ.openid;
   }
-  const res = await session.http.get(FIN_SERV_OAUTH_URL, {
-    headers: { 'User-Agent': CampusEndpoints.chaoxingUserAgent },
-  });
-  const openid = extractOpenId(res.body, res.finalUri);
+
+  let url: string | null = FIN_SERV_OAUTH_URL;
+  let referer: string | undefined;
+  let finalBody = '';
+  let finalUri = new URL(FIN_SERV_OAUTH_URL);
+
+  for (let step = 0; step < 10 && url != null; step++) {
+    const res = await session.http.get(url, {
+      followRedirects: false,
+      upgradeInsecureHosts: [],
+      referer,
+      headers: {
+        'User-Agent': CampusEndpoints.chaoxingUserAgent,
+        Accept:
+          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'Upgrade-Insecure-Requests': '1',
+      },
+    });
+    finalBody = res.body;
+    finalUri = res.finalUri;
+
+    const location = res.headers.get('location') ?? '';
+    if (res.statusCode >= 300 && res.statusCode < 400 && location) {
+      referer = url;
+      const next: URL = new URL(location, url);
+      const nextUrl = next.toString();
+      // Match browser HSTS / fin-serv self-redirect behavior: send http:// once,
+      // then upgrade to https:// when the server self-redirects to the same URL.
+      if (
+        nextUrl === url &&
+        next.protocol === 'http:' &&
+        next.hostname.endsWith('fin-serv.hunau.edu.cn')
+      ) {
+        next.protocol = 'https:';
+        url = next.toString();
+        continue;
+      }
+      if (nextUrl === url) {
+        break;
+      }
+      url = nextUrl;
+      continue;
+    }
+
+    const openidFromPage = extractOpenId(res.body, res.finalUri);
+    if (openidFromPage) {
+      session.state.finServ = { ...session.state.finServ, openid: openidFromPage };
+      session.markStateDirty();
+      return openidFromPage;
+    }
+    break;
+  }
+
+  const openid = extractOpenId(finalBody, finalUri);
   if (!openid) {
     throw new SessionExpiredError('无法获取校园卡 OpenID，请重新登录');
   }

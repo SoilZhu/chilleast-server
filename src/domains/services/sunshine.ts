@@ -150,13 +150,59 @@ async function sunGetGbk(session: SessionContext, path: string): Promise<string>
   return res.body;
 }
 
+async function sunPostGbk(
+  session: SessionContext,
+  path: string,
+  form: Record<string, string>,
+  isRetry = false,
+): Promise<string> {
+  await ensureSunshineSession(session, isRetry);
+  const body = Object.entries(form)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+  const res = await session.http.request('POST', `${SUN_BASE}${path}`, {
+    followRedirects: false,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Referer: `${SUN_BASE}/form.aspx?type=2`,
+    },
+    body,
+    decodeBody: decodeGbkBytes,
+  });
+  if (
+    res.statusCode === 302 ||
+    res.finalUri.hostname === 'sso.hunau.edu.cn' ||
+    res.body.includes('cas/login')
+  ) {
+    if (!isRetry) return sunPostGbk(session, path, form, true);
+    throw new SessionExpiredError('阳光服务登录已过期');
+  }
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`阳光服务请求失败: HTTP ${res.statusCode}`);
+  }
+  return res.body;
+}
+
 export async function fetchSunshineDepartments(session: SessionContext) {
-  const html = await sunGetGbk(session, '/pages/submit.aspx');
-  return parseSunshineFormHtml(html);
+  const raw = await sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' });
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const rows = Array.isArray(parsed.rows)
+      ? parsed.rows
+      : Array.isArray(parsed.data)
+        ? parsed.data
+        : Array.isArray(parsed)
+          ? parsed
+          : [];
+    return { departments: rows, identity: undefined };
+  } catch {
+    const html = await sunGetGbk(session, '/form.aspx?type=2');
+    return parseSunshineFormHtml(html);
+  }
 }
 
 export async function fetchSunshineLetters(session: SessionContext) {
-  const raw = await sunGetGbk(session, '/ajax/letters.ashx');
+  const raw = await sunPostGbk(session, '/AJAX/index.ashx', { AFlag: 'Suggestion' });
   try {
     return parseSunshineLettersJson(JSON.parse(raw));
   } catch {
@@ -165,9 +211,12 @@ export async function fetchSunshineLetters(session: SessionContext) {
 }
 
 export async function fetchSunshineDetail(session: SessionContext, id: string) {
-  const raw = await sunGetGbk(session, `/ajax/detail.ashx?id=${encodeURIComponent(id)}`);
+  const raw = await sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'Detail', ID: id });
   try {
-    return parseSunshineTicketDetailJson(JSON.parse(raw) as Record<string, unknown>);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const rows = Array.isArray(parsed.rows) ? parsed.rows : Array.isArray(parsed) ? parsed : [parsed];
+    const first = (rows[0] ?? parsed) as Record<string, unknown>;
+    return parseSunshineTicketDetailJson(first);
   } catch {
     throw new UpstreamChangedError('阳光服务详情响应格式异常');
   }
@@ -182,8 +231,12 @@ export async function submitSunshineAppeal(
   }
   await ensureSunshineSession(session);
   const body = encodeGbkForm(fields);
-  const res = await session.http.request('POST', `${SUN_BASE}/pages/submit.aspx`, {
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=gb2312' },
+  const res = await session.http.request('POST', `${SUN_BASE}/AJAX/form.ashx?AFlag=insert`, {
+    followRedirects: false,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=gb2312',
+      Referer: `${SUN_BASE}/form.aspx?type=2`,
+    },
     body,
     decodeBody: decodeGbkBytes,
   });
