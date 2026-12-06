@@ -1,0 +1,60 @@
+import { Hono } from 'hono';
+import type { Env } from '../../env';
+import { BadRequestError, okJson } from '../../core/errors';
+import { requireSession } from '../../core/middleware';
+import {
+  fetchSunshineDepartments,
+  fetchSunshineDetail,
+  fetchSunshineLetters,
+  submitSunshineAppeal,
+} from './sunshine';
+import {
+  cancelRepairOrder,
+  fetchRepairCatalogs,
+  fetchRepairDetail,
+  fetchRepairOrders,
+  submitRepairOrder,
+} from './repair';
+
+export const sunshineRoutes = new Hono<{ Bindings: Env }>();
+sunshineRoutes.use('*', requireSession);
+
+sunshineRoutes.get('/departments', async (c) => okJson(c, await fetchSunshineDepartments(c.get('session'))));
+sunshineRoutes.get('/letters', async (c) => okJson(c, await fetchSunshineLetters(c.get('session'))));
+sunshineRoutes.get('/detail', async (c) => {
+  const id = c.req.query('id')?.trim();
+  if (!id) throw new BadRequestError('缺少 id 参数', 'bad_request');
+  return okJson(c, await fetchSunshineDetail(c.get('session'), id));
+});
+sunshineRoutes.post('/submit', async (c) => {
+  const body = await c.req.json<Record<string, string>>();
+  return okJson(c, await submitSunshineAppeal(c.get('session'), body));
+});
+
+export const repairRoutes = new Hono<{ Bindings: Env }>();
+repairRoutes.use('*', requireSession);
+
+repairRoutes.get('/catalogs', async (c) => okJson(c, await fetchRepairCatalogs(c.get('session'))));
+repairRoutes.get('/orders', async (c) => {
+  const ongoing = c.req.query('ongoing') !== 'false';
+  const isDraft = c.req.query('isDraft') === 'true';
+  const pageIndex = Number.parseInt(c.req.query('pageIndex') ?? '1', 10) || 1;
+  const pageSize = Number.parseInt(c.req.query('pageSize') ?? '10', 10) || 10;
+  return okJson(
+    c,
+    await fetchRepairOrders(c.get('session'), { ongoing, isDraft, pageIndex, pageSize }),
+  );
+});
+repairRoutes.get('/orders/detail', async (c) => {
+  const id = c.req.query('id')?.trim();
+  if (!id) throw new BadRequestError('缺少 id 参数', 'bad_request');
+  return okJson(c, await fetchRepairDetail(c.get('session'), id));
+});
+repairRoutes.post('/submit', async (c) => {
+  const body = await c.req.json<Record<string, unknown>>();
+  return okJson(c, await submitRepairOrder(c.get('session'), body));
+});
+repairRoutes.post('/cancel', async (c) => {
+  const body = await c.req.json<Record<string, unknown>>();
+  return okJson(c, await cancelRepairOrder(c.get('session'), body));
+});

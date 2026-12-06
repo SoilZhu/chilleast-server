@@ -5,8 +5,11 @@ import { CampusError, errorJson, okJson } from './core/errors';
 import { academicRoutes } from './domains/academic/routes';
 import { authRoutes } from './domains/auth/routes';
 import { campusRoutes, electricityRoutes } from './domains/campus/routes';
+import { cloudiskRoutes } from './domains/cloudisk/routes';
 import { libraryRoutes } from './domains/library/routes';
+import { repairRoutes, sunshineRoutes } from './domains/services/routes';
 import { noticeRoutes, studyRoutes } from './domains/study/routes';
+import { xgxtRoutes } from './domains/xgxt/routes';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -52,10 +55,17 @@ for (const path of ['/api/health', '/api', '/api/']) {
 app.route('/api/auth', authRoutes);
 app.route('/api/academic', academicRoutes);
 app.route('/api/study', studyRoutes);
+app.route('/api/study/cloudisk', cloudiskRoutes);
+app.route('/api/cloudisk', cloudiskRoutes);
 app.route('/api/campus/notices', noticeRoutes);
 app.route('/api/library', libraryRoutes);
 app.route('/api/campus/electricity', electricityRoutes);
 app.route('/api/v1/electricity', electricityRoutes);
+app.route('/api/campus/sunshine', sunshineRoutes);
+app.route('/api/sunshine', sunshineRoutes);
+app.route('/api/campus/repair', repairRoutes);
+app.route('/api/repair', repairRoutes);
 app.route('/api/campus', campusRoutes);
+app.route('/api/xgxt', xgxtRoutes);
 
 export default app;

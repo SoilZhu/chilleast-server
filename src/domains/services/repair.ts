@@ -1,0 +1,227 @@
+import { md5Hex } from '../../core/crypto';
+import { CampusEndpoints } from '../../core/endpoints';
+import { NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
+import type { SessionContext } from '../../core/session';
+import { exchangeCasTicket } from '../auth/gateway';
+
+const REPAIRS_BASE = CampusEndpoints.repairsBaseUrl;
+
+export interface RepairOrder {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  catalog: string;
+  catalogId: string;
+  status: string;
+  statusId: string;
+  createdAt: string | null;
+  closedAt: string | null;
+  department: string;
+  applicant: string;
+  applicantDepartment: string;
+  phone: string;
+  handler: string;
+  handlerDepartment: string;
+  handleResult: string;
+  userResponse: string;
+  score: number | null;
+  supplement: string;
+  priority: string;
+  currentNode: string;
+}
+
+function stripHtmlTags(str: string): string {
+  return str.replace(/<[^>]+>/g, '').trim();
+}
+
+function parseIsoOrNull(val: unknown): string | null {
+  if (val == null || val === '') return null;
+  if (typeof val === 'number') {
+    return new Date(val).toISOString();
+  }
+  const s = String(val).trim();
+  const num = Number(s);
+  if (!Number.isNaN(num) && num > 1000000000000) {
+    return new Date(num).toISOString();
+  }
+  const d = Date.parse(s);
+  return Number.isNaN(d) ? null : new Date(d).toISOString();
+}
+
+function parseFlowStatus(raw: unknown): { status: string; statusId: string } {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    return {
+      status: String(obj.display_name ?? obj.name ?? obj.label ?? ''),
+      statusId: String(obj.id ?? obj.code ?? ''),
+    };
+  }
+  const s = String(raw ?? '');
+  return { status: s, statusId: s };
+}
+
+function normalizeCatalogName(name: string): string {
+  if (name === '业务系统故障') return '业务系统报修';
+  if (name === '校园网络故障报修') return '校园网络报修';
+  return name;
+}
+
+export function parseRepairOrderItem(raw: Record<string, unknown>): RepairOrder {
+  const { status, statusId } = parseFlowStatus(raw.flow_status);
+  const catalogObj =
+    raw.service_catalog && typeof raw.service_catalog === 'object'
+      ? (raw.service_catalog as Record<string, unknown>)
+      : null;
+  const typeObj =
+    raw.type && typeof raw.type === 'object'
+      ? (raw.type as Record<string, unknown>)
+      : null;
+  const processObj =
+    raw.process && typeof raw.process === 'object'
+      ? (raw.process as Record<string, unknown>)
+      : null;
+  const applyUser =
+    raw.apply_user && typeof raw.apply_user === 'object'
+      ? (raw.apply_user as Record<string, unknown>)
+      : null;
+
+  const rawCatalog = String(catalogObj?.display_name ?? catalogObj?.name ?? raw.catalog ?? '');
+
+  return {
+    id: String(raw.id ?? ''),
+    code: String(raw.code ?? ''),
+    title: String(raw.dynamic_title ?? raw.title ?? ''),
+    description: stripHtmlTags(String(raw.apply_description ?? raw.description ?? '')),
+    catalog: normalizeCatalogName(rawCatalog),
+    catalogId: String(catalogObj?.id ?? raw.catalogId ?? ''),
+    status,
+    statusId,
+    createdAt: parseIsoOrNull(raw.create_time ?? raw.start_time),
+    closedAt: parseIsoOrNull(raw.close_time ?? raw.end_time ?? raw.finish_time ?? raw.closed_at),
+    department: String(processObj?.display_name ?? typeObj?.display_name ?? raw.department ?? ''),
+    applicant: String(applyUser?.name ?? ''),
+    applicantDepartment: String(applyUser?.department ?? ''),
+    phone: String(raw.phone ?? ''),
+    handler: String(raw.handler ?? ''),
+    handlerDepartment: String(raw.handlerDepartment ?? ''),
+    handleResult: String(raw.handle_result ?? raw.handleResult ?? ''),
+    userResponse: String(raw.user_response ?? raw.userResponse ?? ''),
+    score: raw.score != null ? Number(raw.score) : null,
+    supplement: String(raw.supplement ?? ''),
+    priority: String(raw.priority ?? ''),
+    currentNode: String(raw.node_name ?? raw.currentNode ?? ''),
+  };
+}
+
+export function parseRepairOrdersResponse(json: Record<string, unknown>): { orders: RepairOrder[] } {
+  const result = (json.result ?? json.data ?? json) as Record<string, unknown>;
+  const list = Array.isArray(result.data)
+    ? result.data
+    : Array.isArray(result.list)
+      ? result.list
+      : Array.isArray(result)
+        ? result
+        : [];
+  return {
+    orders: list
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map(parseRepairOrderItem),
+  };
+}
+
+export function computeRepairStamp(body: string, nowMs = Date.now()): string {
+  const hexTs = Math.floor(nowMs / 1000).toString(16);
+  const sig = md5Hex(`jsonrpc: ${body}`);
+  return `${sig}${hexTs}`;
+}
+
+async function ensureRepairSession(session: SessionContext, force = false): Promise<void> {
+  if (!force && session.cookieJar.getCookieValue('JSESSIONID', 'bxpt.hunau.edu.cn')) return;
+  await exchangeCasTicket(session.http, {
+    serviceUri: CampusEndpoints.repairsCasUrl,
+    expectedHost: 'bxpt.hunau.edu.cn',
+  });
+}
+
+async function repairRpc(
+  session: SessionContext,
+  method: string,
+  params: unknown[],
+  isRetry = false,
+): Promise<Record<string, unknown>> {
+  await ensureRepairSession(session, isRetry);
+  const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+  const stamp = computeRepairStamp(payload);
+
+  const res = await session.http.request('POST', `${REPAIRS_BASE}/relax/jsonrpc`, {
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Stamp': stamp,
+      Referer: CampusEndpoints.repairsIndexUrl,
+    },
+    body: payload,
+  });
+
+  if (res.statusCode === 401 || res.finalUri.hostname === 'sso.hunau.edu.cn') {
+    if (!isRetry) return repairRpc(session, method, params, true);
+    throw new SessionExpiredError('报修平台登录已过期');
+  }
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`报修平台请求失败: HTTP ${res.statusCode}`);
+  }
+  try {
+    return JSON.parse(res.body) as Record<string, unknown>;
+  } catch {
+    throw new UpstreamChangedError('报修平台返回非 JSON 响应');
+  }
+}
+
+export async function fetchRepairCatalogs(session: SessionContext): Promise<unknown> {
+  const res = await repairRpc(session, '/v2/service/catalog/list', [{}]);
+  return res.result ?? res;
+}
+
+export async function fetchRepairOrders(
+  session: SessionContext,
+  opts: { ongoing?: boolean; isDraft?: boolean; pageIndex?: number; pageSize?: number },
+): Promise<RepairOrder[]> {
+  const ongoing = opts.ongoing ?? true;
+  const isDraft = opts.isDraft ?? false;
+  const method = isDraft
+    ? '/v2/workorder/data/officePage'
+    : ongoing
+      ? '/v2/service/portal/workorderData/ongoingPage'
+      : '/v2/service/portal/workorderData/finishPage';
+
+  const res = await repairRpc(session, method, [
+    {
+      pageIndex: opts.pageIndex ?? 1,
+      pageSize: opts.pageSize ?? 10,
+    },
+  ]);
+  return parseRepairOrdersResponse(res).orders;
+}
+
+export async function fetchRepairDetail(session: SessionContext, id: string): Promise<RepairOrder> {
+  const res = await repairRpc(session, '/v2/workorder/data/detail', [{ id }]);
+  const result = (res.result ?? res.data ?? res) as Record<string, unknown>;
+  return parseRepairOrderItem(result);
+}
+
+export async function submitRepairOrder(
+  session: SessionContext,
+  body: Record<string, unknown>,
+): Promise<unknown> {
+  const method = body.isDraft ? '/v2/workorder/data/saveDraft' : '/v2/workorder/data/submit';
+  const res = await repairRpc(session, method, [body]);
+  return res.result ?? res;
+}
+
+export async function cancelRepairOrder(
+  session: SessionContext,
+  body: Record<string, unknown>,
+): Promise<unknown> {
+  const res = await repairRpc(session, '/v2/workorder/data/cancel', [body]);
+  return res.result ?? res;
+}
