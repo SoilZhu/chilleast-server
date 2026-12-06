@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "chilleast-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "SERVICE_NAME": "chilleast-server"
+  },
+  "routes": [
+    {
+      "pattern": "api.chilleast.soilzhu.su",
+      "custom_domain": true
+    }
+  ],
+  "env": {
+    "dev": {
+      "name": "chilleast-server-dev",
+      "vars": {
+        "SERVICE_NAME": "chilleast-server-dev"
+      },
+      "routes": [
+        {
+          "pattern": "dev.api.chilleast.soilzhu.su",
+          "custom_domain": true
+        }
+      ]
+    }
+  }
+}
