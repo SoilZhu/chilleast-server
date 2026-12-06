@@ -1,6 +1,6 @@
 import { base64ToBytes, md5Hex } from '../../core/crypto';
 import { CampusEndpoints } from '../../core/endpoints';
-import { NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
+import { CampusError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
 import { exchangeCasTicket } from '../auth/gateway';
 
@@ -147,34 +147,116 @@ async function ensureRepairSession(session: SessionContext, force = false): Prom
 async function repairRpc(
   session: SessionContext,
   method: string,
-  params: unknown[],
+  params: unknown,
   isRetry = false,
 ): Promise<Record<string, unknown>> {
   await ensureRepairSession(session, isRetry);
-  const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
-  const stamp = computeRepairStamp(payload);
+  const payload = JSON.stringify({ jsonrpc: '2.0', method, id: '1', params: params ?? null });
+  const now = Date.now();
+  const stamp = computeRepairStamp(payload, now);
 
-  const res = await session.http.request('POST', `${REPAIRS_BASE}/relax/mobile/rpc`, {
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Stamp': stamp,
-      Referer: CampusEndpoints.repairsIndexUrl,
+  const res = await session.http.request(
+    'POST',
+    `${REPAIRS_BASE}/relax/mobile/rpc?p=${encodeURIComponent(method)}&t=${now}`,
+    {
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: REPAIRS_BASE,
+        Referer: CampusEndpoints.repairsIndexUrl,
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-User-Lang': 'zh-CN',
+        'X-SR-A': stamp,
+        Accept: '*/*',
+      },
+      body: payload,
     },
-    body: payload,
-  });
+  );
 
-  if (res.statusCode === 401 || res.finalUri.hostname === 'sso.hunau.edu.cn') {
+  if (
+    res.statusCode === 401 ||
+    res.statusCode === 302 ||
+    res.finalUri.hostname === 'sso.hunau.edu.cn' ||
+    res.body.includes('cas/login')
+  ) {
     if (!isRetry) return repairRpc(session, method, params, true);
     throw new SessionExpiredError('报修平台登录已过期');
   }
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`报修平台请求失败: HTTP ${res.statusCode}`);
   }
+
+  let parsed: unknown;
   try {
-    return JSON.parse(res.body) as Record<string, unknown>;
+    parsed = JSON.parse(res.body);
   } catch {
-    throw new UpstreamChangedError('报修平台返回非 JSON 响应');
+    try {
+      const decoded = new TextDecoder().decode(base64ToBytes(res.body.trim()));
+      parsed = JSON.parse(decoded);
+    } catch {
+      if (!isRetry && res.body.includes('<html')) {
+        return repairRpc(session, method, params, true);
+      }
+      throw new UpstreamChangedError('报修平台返回非 JSON 响应');
+    }
   }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new UpstreamChangedError('报修平台响应格式异常');
+  }
+  const map = parsed as Record<string, unknown>;
+  if (map.error != null) {
+    const err = map.error as Record<string, unknown> | string;
+    const errCode =
+      typeof err === 'object' && err !== null && err.code != null ? String(err.code) : undefined;
+    const msg =
+      typeof err === 'object' && err !== null
+        ? String(err.message ?? err.data ?? '')
+        : String(err);
+    const isUnauth =
+      errCode === '401' ||
+      errCode === '403' ||
+      ['未登录', 'not login', '未授权', '会话已过期', '会话已失效'].some((k) => msg.includes(k));
+    if (isUnauth) {
+      if (!isRetry) return repairRpc(session, method, params, true);
+      throw new SessionExpiredError(msg ? `报修服务异常: ${msg}` : '报修会话已过期，请重新登录');
+    }
+    throw new CampusError(msg ? `报修服务异常: ${msg}` : '报修平台暂时不可用', 400, errCode ?? 'repair_error');
+  }
+  return map;
+}
+
+export async function callRepairRpc(
+  session: SessionContext,
+  method: string,
+  params: unknown,
+): Promise<{ result: unknown }> {
+  const res = await repairRpc(session, method, params);
+  return { result: res.result ?? null };
+}
+
+export async function fetchRepairImage(
+  session: SessionContext,
+  imageUrl: string,
+): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+  const parsed = new URL(imageUrl);
+  if (parsed.hostname !== 'bxpt.hunau.edu.cn') {
+    throw new CampusError('非法的报修图片地址', 400, 'bad_request');
+  }
+  await ensureRepairSession(session);
+  const res = await session.http.get(imageUrl, {
+    headers: {
+      Referer: CampusEndpoints.repairsIndexUrl,
+    },
+  });
+  const ct = res.headers.get('content-type') ?? '';
+  if (
+    res.statusCode !== 200 ||
+    res.rawBytes.length === 0 ||
+    (ct && !ct.toLowerCase().startsWith('image/') && !ct.toLowerCase().startsWith('application/octet-stream'))
+  ) {
+    return null;
+  }
+  return { bytes: res.rawBytes, contentType: ct || 'image/jpeg' };
 }
 
 export async function fetchRepairCatalogs(session: SessionContext): Promise<unknown> {

@@ -9,10 +9,12 @@ import {
   submitSunshineAppeal,
 } from './sunshine';
 import {
+  callRepairRpc,
   cancelRepairOrder,
   deleteRepairAttachment,
   fetchRepairCatalogs,
   fetchRepairDetail,
+  fetchRepairImage,
   fetchRepairOrders,
   submitRepairOrder,
   uploadRepairAttachment,
@@ -59,6 +61,22 @@ repairRoutes.post('/submit', async (c) => {
 repairRoutes.post('/cancel', async (c) => {
   const body = await c.req.json<Record<string, unknown>>();
   return okJson(c, await cancelRepairOrder(c.get('session'), body));
+});
+repairRoutes.post('/rpc', async (c) => {
+  const body = await c.req.json<{ method?: string; params?: unknown }>();
+  const method = body.method?.trim();
+  if (!method) throw new BadRequestError('缺少 method 参数', 'bad_request');
+  return okJson(c, await callRepairRpc(c.get('session'), method, body.params ?? null));
+});
+repairRoutes.get('/image', async (c) => {
+  const url = c.req.query('url')?.trim();
+  if (!url) throw new BadRequestError('缺少 url 参数', 'bad_request');
+  const img = await fetchRepairImage(c.get('session'), url);
+  if (!img) return c.body(null, 404);
+  return new Response(img.bytes, {
+    status: 200,
+    headers: { 'Content-Type': img.contentType, 'Cache-Control': 'private, max-age=300' },
+  });
 });
 repairRoutes.post('/attachments', async (c) => {
   const body = await c.req.json<{

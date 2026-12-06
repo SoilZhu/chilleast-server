@@ -173,11 +173,24 @@ export async function queryClassrooms(
 
 export async function fetchExams(session: SessionContext): Promise<Array<Record<string, unknown>>> {
   const examListUrl = 'https://mooc1-api.chaoxing.com/exam-ans/exam/phone/examcode';
+  const examHeaders: Record<string, string> = {
+    'Upgrade-Insecure-Requests': '1',
+    'User-Agent': CampusEndpoints.chaoxingUserAgent,
+    Accept:
+      'text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+    'accept-language': 'zh_CN',
+    'X-Requested-With': 'com.chaoxing.mobile',
+    Referer: examListUrl,
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-User': '?1',
+    'Sec-Fetch-Dest': 'document',
+    'sec-ch-ua': '"Android WebView";v="155", "Chromium";v="155", "Not(A:Brand";v="24"',
+    'sec-ch-ua-mobile': '?1',
+    'sec-ch-ua-platform': '"Android"',
+  };
   const res = await session.http.get(examListUrl, {
-    headers: {
-      'User-Agent': CampusEndpoints.chaoxingUserAgent,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    },
+    headers: examHeaders,
   });
   if (res.finalUri.toString().includes('antispider') || res.statusCode === 202) {
     throw new CampusError('触发了超星安全验证', 502, 'antispider');
@@ -191,7 +204,7 @@ export async function fetchExams(session: SessionContext): Promise<Array<Record<
       try {
         const detailRes = await session.http.get(item.dataUrl, {
           referer: examListUrl,
-          headers: { 'User-Agent': CampusEndpoints.chaoxingUserAgent },
+          headers: examHeaders,
         });
         const detail = detailRes.statusCode === 200 ? parseExamDetailHtml(detailRes.body) : null;
         return {

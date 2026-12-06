@@ -64,7 +64,7 @@ export async function fetchLibrarySeatsIndex(session: SessionContext): Promise<u
 export async function fetchLibraryRooms(session: SessionContext, day: string): Promise<unknown> {
   const map = await officeGetJson(
     session,
-    `${OFFICE_BASE}/data/apps/seat/room/list?fidEnc=${DEPT_ID_ENC}&day=${encodeURIComponent(day)}`,
+    `${OFFICE_BASE}/data/apps/seat/room/list?time=&cpage=1&pageSize=100&firstLevelName=&secondLevelName=&thirdLevelName=&day=${encodeURIComponent(day)}&deptIdEnc=${DEPT_ID_ENC}`,
     '获取阅览室列表失败',
   );
   const data = (map.data ?? {}) as Record<string, unknown>;
@@ -74,7 +74,7 @@ export async function fetchLibraryRooms(session: SessionContext, day: string): P
 export async function fetchLibrarySeatGrid(session: SessionContext, roomId: number): Promise<unknown> {
   const map = await officeGetJson(
     session,
-    `${OFFICE_BASE}/data/apps/seat/seatgrid/roomid?roomId=${roomId}`,
+    `${OFFICE_BASE}/data/apps/seat/seatgrid/roomid?roomId=${roomId}&fidEnc=${DEPT_ID_ENC}`,
     '获取座位分布图失败',
   );
   return map.data ?? map;
@@ -94,21 +94,46 @@ export async function fetchLibraryLevels(
   session: SessionContext,
   params: { type: number; firstLevelName?: string; secondLevelName?: string },
 ): Promise<string[]> {
-  const u = new URL(`${OFFICE_BASE}/data/apps/seat/levels`);
-  u.searchParams.set('deptIdEnc', DEPT_ID_ENC);
-  u.searchParams.set('type', String(params.type));
-  if (params.firstLevelName) u.searchParams.set('firstLevelName', params.firstLevelName);
-  if (params.secondLevelName) u.searchParams.set('secondLevelName', params.secondLevelName);
-  const map = await officeGetJson(session, u.toString(), '获取楼层分类失败');
+  await ensureSeatSession(session);
+  const form: Record<string, string> = {
+    deptIdEnc: DEPT_ID_ENC,
+    type: String(params.type),
+  };
+  if (params.firstLevelName) form.firstLevelName = params.firstLevelName;
+  if (params.secondLevelName) form.secondLevelName = params.secondLevelName;
+  const res = await session.http.postForm(`${OFFICE_BASE}/data/apps/seat/levels`, form, {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Origin: OFFICE_BASE,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/live/select?deptIdEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`获取楼层分类失败: HTTP ${res.statusCode}`);
+  }
+  const map = parseLibraryResponseMap(res.body, '获取楼层分类失败');
   return parseLevelNames((map.data ?? {}) as Record<string, unknown>, params.type);
 }
 
 export async function fetchLibraryStartEndTime(session: SessionContext): Promise<unknown> {
-  const map = await officeGetJson(
-    session,
-    `${OFFICE_BASE}/data/apps/seat/startendtime?deptIdEnc=${DEPT_ID_ENC}`,
-    '获取开放时间失败',
+  await ensureSeatSession(session);
+  const res = await session.http.postForm(
+    `${OFFICE_BASE}/data/apps/seat/getstartendtime`,
+    { deptIdEnc: DEPT_ID_ENC },
+    {
+      headers: {
+        'User-Agent': MOBILE_UA,
+        Origin: OFFICE_BASE,
+        Referer: `${OFFICE_BASE}/front/third/apps/seat/live/select?deptIdEnc=${DEPT_ID_ENC}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    },
   );
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`获取开放时间失败: HTTP ${res.statusCode}`);
+  }
+  const map = parseLibraryResponseMap(res.body, '获取开放时间失败');
   return map.data ?? map;
 }
 
@@ -124,32 +149,36 @@ export async function reserveLibrarySeat(
   body: { roomId: number; seatNum: string; day: string; startTime: string; endTime: string },
 ): Promise<unknown> {
   await ensureSeatSession(session);
-  const submitEnc = await fetchSubmitEnc(
-    session,
-    `${OFFICE_BASE}/front/third/apps/seat/select?deptIdEnc=${DEPT_ID_ENC}&id=${body.roomId}&day=${encodeURIComponent(body.day)}`,
-  );
+  const selectUrl = `${OFFICE_BASE}/front/third/apps/seat/select?deptIdEnc=${DEPT_ID_ENC}&id=${body.roomId}&day=${encodeURIComponent(body.day)}&backLevel=2&fidEnc=${DEPT_ID_ENC}`;
+  const submitEnc = await fetchSubmitEnc(session, selectUrl);
   const params: Record<string, unknown> = {
+    deptIdEnc: DEPT_ID_ENC,
     roomId: body.roomId,
+    day: body.day,
     startTime: body.startTime,
     endTime: body.endTime,
-    day: body.day,
     seatNum: body.seatNum,
     captcha: '',
     wyToken: '',
   };
   const enc = generateSeatEnc(params, submitEnc);
   const form: Record<string, string> = {
+    deptIdEnc: DEPT_ID_ENC,
     roomId: String(body.roomId),
+    day: body.day,
     startTime: body.startTime,
     endTime: body.endTime,
-    day: body.day,
     seatNum: body.seatNum,
     captcha: '',
     wyToken: '',
     enc,
   };
   const res = await session.http.postForm(`${OFFICE_BASE}/data/apps/seat/submit`, form, {
-    headers: { 'User-Agent': MOBILE_UA },
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Referer: selectUrl,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
   });
   const map = parseLibraryResponseMap(res.body, '预约座位失败');
   const data = (map.data ?? {}) as Record<string, unknown>;
@@ -167,21 +196,46 @@ export async function matchLibrarySeat(
   },
 ): Promise<unknown> {
   await ensureSeatSession(session);
-  const u = new URL(`${OFFICE_BASE}/data/apps/seat/fast/match`);
-  u.searchParams.set('deptIdEnc', DEPT_ID_ENC);
-  u.searchParams.set('startTime', body.startTime);
-  u.searchParams.set('endTime', body.endTime);
-  if (body.firstLevelName) u.searchParams.set('firstLevelName', body.firstLevelName);
-  if (body.secondLevelName) u.searchParams.set('secondLevelName', body.secondLevelName);
-  if (body.thirdLevelName) u.searchParams.set('thirdLevelName', body.thirdLevelName);
-  const map = await officeGetJson(session, u.toString(), '快速匹配座位失败');
-  return map.data ?? map;
+  const res = await session.http.postForm(
+    `${OFFICE_BASE}/data/apps/seat/getseatinfo`,
+    {
+      deptIdEnc: DEPT_ID_ENC,
+      startTime: body.startTime,
+      endTime: body.endTime,
+      firstLevelName: body.firstLevelName ?? '',
+      secondLevelName: body.secondLevelName ?? '',
+      thirdLevelName: body.thirdLevelName ?? '',
+    },
+    {
+      headers: {
+        'User-Agent': MOBILE_UA,
+        Origin: OFFICE_BASE,
+        Referer: `${OFFICE_BASE}/front/third/apps/seat/live/select?deptIdEnc=${DEPT_ID_ENC}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    },
+  );
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`快速匹配座位失败: HTTP ${res.statusCode}`);
+  }
+  const map = parseLibraryResponseMap(res.body, '暂无符合条件的空闲座位');
+  const data = (map.data ?? {}) as Record<string, unknown>;
+  return data.matchReserve ?? data;
 }
 
 export async function signInLibrarySeat(session: SessionContext, body: Record<string, unknown>): Promise<{ success: boolean }> {
   await ensureSeatSession(session);
-  const res = await session.http.postForm(`${OFFICE_BASE}/data/apps/seat/sign`, body as Record<string, string>, {
-    headers: { 'User-Agent': MOBILE_UA },
+  const id = String(body.id ?? body.reserveId ?? '');
+  const u = new URL(`${OFFICE_BASE}/data/apps/seat/sign`);
+  u.searchParams.set('id', id);
+  const res = await session.http.get(u.toString(), {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      Origin: OFFICE_BASE,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/index?fidEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
   });
   parseLibraryResponseMap(res.body, '签到失败');
   return { success: true };
@@ -189,8 +243,18 @@ export async function signInLibrarySeat(session: SessionContext, body: Record<st
 
 export async function signBackLibrarySeat(session: SessionContext, body: Record<string, unknown>): Promise<{ success: boolean }> {
   await ensureSeatSession(session);
-  const res = await session.http.postForm(`${OFFICE_BASE}/data/apps/seat/signback`, body as Record<string, string>, {
-    headers: { 'User-Agent': MOBILE_UA },
+  const id = String(body.id ?? body.reserveId ?? '');
+  const u = new URL(`${OFFICE_BASE}/data/apps/seat/signback`);
+  u.searchParams.set('id', id);
+  if (body.objectId) u.searchParams.set('objectId', String(body.objectId));
+  const res = await session.http.get(u.toString(), {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      Origin: OFFICE_BASE,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/index?fidEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
   });
   parseLibraryResponseMap(res.body, '退座失败');
   return { success: true };
@@ -198,11 +262,13 @@ export async function signBackLibrarySeat(session: SessionContext, body: Record<
 
 export async function cancelLibrarySeat(session: SessionContext, reserveId: number): Promise<{ success: boolean }> {
   await ensureSeatSession(session);
-  const res = await session.http.postForm(
-    `${OFFICE_BASE}/data/apps/seat/cancel`,
-    { id: String(reserveId) },
-    { headers: { 'User-Agent': MOBILE_UA } },
-  );
+  const res = await session.http.get(`${OFFICE_BASE}/data/apps/seat/cancel?id=${reserveId}`, {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/index?fidEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
   parseLibraryResponseMap(res.body, '取消预约失败');
   return { success: true };
 }

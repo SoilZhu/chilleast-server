@@ -122,7 +122,7 @@ electricityRoutes.post('/preorder', async (c) => {
       roomId: body.roomId,
       roomName: body.roomName,
       mertype: body.mertype,
-      amount: body.amount,
+      amount: Number(body.amount),
     }),
   );
 });
