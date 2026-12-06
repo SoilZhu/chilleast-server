@@ -1,4 +1,4 @@
-import { md5Hex } from '../../core/crypto';
+import { base64ToBytes, md5Hex } from '../../core/crypto';
 import { CampusEndpoints } from '../../core/endpoints';
 import { NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
@@ -223,5 +223,113 @@ export async function cancelRepairOrder(
   body: Record<string, unknown>,
 ): Promise<unknown> {
   const res = await repairRpc(session, '/v2/workorder/data/cancel', [body]);
+  return res.result ?? res;
+}
+
+export async function uploadRepairAttachment(
+  session: SessionContext,
+  params: {
+    instanceId: string;
+    fieldName: string;
+    fileName: string;
+    contentBase64: string;
+    realName?: string;
+    uid?: string;
+  },
+  isRetry = false,
+): Promise<Record<string, unknown>> {
+  await ensureRepairSession(session, isRetry);
+
+  const bytes = base64ToBytes(params.contentBase64);
+  const instance = `${params.instanceId}-${params.fieldName}`;
+  const form = new FormData();
+  form.append(
+    'uploadFile',
+    new Blob([bytes.buffer as ArrayBuffer], { type: 'application/octet-stream' }),
+    params.fileName,
+  );
+  form.append('fileName', 'uploadFile');
+  form.append('subsystem', 'eui');
+  form.append('instance', instance);
+
+  const tm = Date.now();
+  const targetUrl = `${REPAIRS_BASE}/relax/mobile/rpc?tm=${tm}&method=/v2/file/upload`;
+  const cookieHeader = session.cookieJar.cookieHeaderFor(new URL(targetUrl));
+
+  const res = await fetch(targetUrl, {
+    method: 'POST',
+    headers: {
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      Origin: REPAIRS_BASE,
+      Referer: `${REPAIRS_BASE}/relax/mobile/index.html`,
+      'X-Requested-With': 'XMLHttpRequest',
+      'User-Agent': CampusEndpoints.defaultMobileUserAgent,
+    },
+    body: form,
+    signal: AbortSignal.timeout(25_000),
+  });
+
+  const text = await res.text();
+  if (res.status === 401 || res.status === 302 || text.includes('cas/login') || text.includes('<html')) {
+    if (!isRetry) return uploadRepairAttachment(session, params, true);
+    throw new SessionExpiredError('报修会话已过期，请重新登录');
+  }
+  if (!res.ok) {
+    throw new NetworkFailureError(`上传附件失败: HTTP ${res.status}`);
+  }
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new UpstreamChangedError('上传附件失败，服务器未返回有效 JSON');
+  }
+
+  if (parsed.error != null) {
+    const err = parsed.error as Record<string, unknown> | string;
+    const msg =
+      typeof err === 'object' && err !== null
+        ? String(err.message ?? err.data ?? '')
+        : String(err);
+    throw new UpstreamChangedError(msg ? `上传附件失败: ${msg}` : '上传附件失败，服务器返回错误');
+  }
+
+  // Best-effort CMDB CI & relation log matching chilleast_core behavior.
+  try {
+    const attachmentId = String(parsed.id ?? '');
+    const attachmentName = String(parsed.fileName ?? params.fileName);
+    const user = params.realName?.trim() || '用户';
+    const uid = params.uid?.trim() || '';
+    if (attachmentId) {
+      const logRes = await repairRpc(session, '/v2/cmdb/ci/create', [
+        {
+          type: '737fb2a0-a9a5-41fd-b36f-d32d604e2128',
+          create_user: uid,
+          description: `${user}在“开始“节点，上传附件$$"${attachmentName}"$$<<rpc?method=/v2/file/download&id=${attachmentId}>>`,
+        },
+      ]);
+      const ciId = logRes.result ?? logRes;
+      if (ciId != null && ciId !== '') {
+        await repairRpc(session, '/v2/cmdb/relation/create', [
+          {
+            type: '42e2bb1d-2d74-4cc7-a53b-ba5413b14792',
+            source: params.instanceId,
+            destination: String(ciId),
+          },
+        ]);
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return parsed;
+}
+
+export async function deleteRepairAttachment(
+  session: SessionContext,
+  fileId: string,
+): Promise<unknown> {
+  const res = await repairRpc(session, '/v2/file/deleteById', [fileId]);
   return res.result ?? res;
 }

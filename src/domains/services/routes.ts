@@ -10,10 +10,12 @@ import {
 } from './sunshine';
 import {
   cancelRepairOrder,
+  deleteRepairAttachment,
   fetchRepairCatalogs,
   fetchRepairDetail,
   fetchRepairOrders,
   submitRepairOrder,
+  uploadRepairAttachment,
 } from './repair';
 
 export const sunshineRoutes = new Hono<{ Bindings: Env }>();
@@ -57,4 +59,34 @@ repairRoutes.post('/submit', async (c) => {
 repairRoutes.post('/cancel', async (c) => {
   const body = await c.req.json<Record<string, unknown>>();
   return okJson(c, await cancelRepairOrder(c.get('session'), body));
+});
+repairRoutes.post('/attachments', async (c) => {
+  const body = await c.req.json<{
+    instanceId?: string;
+    fieldName?: string;
+    fileName?: string;
+    contentBase64?: string;
+    realName?: string;
+    uid?: string;
+  }>();
+  if (!body.instanceId || !body.fieldName || !body.fileName || !body.contentBase64) {
+    throw new BadRequestError('缺少 instanceId、fieldName、fileName 或 contentBase64 参数', 'bad_request');
+  }
+  return okJson(
+    c,
+    await uploadRepairAttachment(c.get('session'), {
+      instanceId: body.instanceId,
+      fieldName: body.fieldName,
+      fileName: body.fileName,
+      contentBase64: body.contentBase64,
+      realName: body.realName,
+      uid: body.uid,
+    }),
+  );
+});
+repairRoutes.post('/attachments/delete', async (c) => {
+  const body = await c.req.json<{ fileId?: string }>();
+  const fileId = body.fileId?.trim();
+  if (!fileId) throw new BadRequestError('缺少 fileId 参数', 'bad_request');
+  return okJson(c, await deleteRepairAttachment(c.get('session'), fileId));
 });

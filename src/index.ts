@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import type { Env } from './env';
 import { CampusError, errorJson, okJson } from './core/errors';
 import { academicRoutes } from './domains/academic/routes';
+import { aiRoutes } from './domains/ai/routes';
 import { authRoutes } from './domains/auth/routes';
 import { campusRoutes, electricityRoutes } from './domains/campus/routes';
 import { cloudiskRoutes } from './domains/cloudisk/routes';
@@ -67,5 +68,6 @@ app.route('/api/campus/repair', repairRoutes);
 app.route('/api/repair', repairRoutes);
 app.route('/api/campus', campusRoutes);
 app.route('/api/xgxt', xgxtRoutes);
+app.route('/api/ai', aiRoutes);
 
 export default app;
