@@ -45,6 +45,31 @@ authRoutes.get('/profile', requireSession, async (c) => {
   return okJson(c, session.identity);
 });
 
+authRoutes.get('/avatar', requireSession, async (c) => {
+  const session = c.get('session');
+  const uid =
+    session.identity.userId ||
+    session.cookieJar.getCookieValue('UID', 'chaoxing.com') ||
+    session.cookieJar.getCookieValue('_uid', 'chaoxing.com') ||
+    '';
+  if (!uid) return c.body(null, 404);
+
+  const res = await session.http.get(`https://photo.chaoxing.com/p/${encodeURIComponent(uid)}_480`, {
+    guard: (u) => u.protocol === 'https:' && !u.hostname.startsWith('passport') && !u.pathname.includes('/cas/login'),
+  });
+  const ct = res.headers.get('content-type') ?? '';
+  if (res.statusCode !== 200 || !ct.toLowerCase().startsWith('image/') || res.rawBytes.length === 0) {
+    return c.body(null, 404);
+  }
+  return new Response(res.rawBytes, {
+    status: 200,
+    headers: {
+      'Content-Type': ct,
+      'Cache-Control': 'private, max-age=3600',
+    },
+  });
+});
+
 authRoutes.post('/logout', async (c) => {
   c.header('X-Client-Session', '');
   return okJson(c, { loggedOut: true });
