@@ -1,0 +1,71 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target Wrangler environment
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare Workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
+    defaults:
+      run:
+        working-directory: chilleast-server
+
+    steps:
+      - name: Check out chilleast-server
+        uses: actions/checkout@v4
+        with:
+          path: chilleast-server
+          persist-credentials: false
+
+      - name: Check out chilleast_core (fixtures & contracts)
+        uses: actions/checkout@v4
+        with:
+          repository: SoilZhu/chilleast_core
+          path: chilleast_core
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: chilleast-server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & Test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Deploy with Wrangler
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: chilleast-server
+          command: ${{ inputs.environment == 'dev' && 'deploy --env dev' || 'deploy' }}
