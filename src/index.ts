@@ -2,8 +2,10 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { Env } from './env';
 import { CampusError, errorJson, okJson } from './core/errors';
-import { authRoutes } from './domains/auth/routes';
 import { academicRoutes } from './domains/academic/routes';
+import { authRoutes } from './domains/auth/routes';
+import { campusRoutes, electricityRoutes } from './domains/campus/routes';
+import { libraryRoutes } from './domains/library/routes';
 import { noticeRoutes, studyRoutes } from './domains/study/routes';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -51,5 +53,9 @@ app.route('/api/auth', authRoutes);
 app.route('/api/academic', academicRoutes);
 app.route('/api/study', studyRoutes);
 app.route('/api/campus/notices', noticeRoutes);
+app.route('/api/library', libraryRoutes);
+app.route('/api/campus/electricity', electricityRoutes);
+app.route('/api/v1/electricity', electricityRoutes);
+app.route('/api/campus', campusRoutes);
 
 export default app;
