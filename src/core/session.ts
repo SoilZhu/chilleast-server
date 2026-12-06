@@ -22,6 +22,7 @@ export interface SessionState {
   cloudisk?: {
     puid: string;
     token: string;
+    enc?: string;
     rootFolderId?: string;
   };
   finServ?: {

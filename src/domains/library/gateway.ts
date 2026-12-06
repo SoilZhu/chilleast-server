@@ -1,3 +1,4 @@
+import { CampusEndpoints } from '../../core/endpoints';
 import { CampusError, NetworkFailureError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
 import {
@@ -12,7 +13,7 @@ import {
 
 const OFFICE_BASE = 'https://office.chaoxing.com';
 const DEPT_ID_ENC = '4dc85b11270eab26';
-const OPAC_BASE = 'http://superlib.hunau.edu.cn/opac';
+const OPAC_BASE = 'https://superlib.hunau.edu.cn';
 const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36';
 
@@ -278,8 +279,17 @@ export async function searchLibraryBooks(
   keyword: string,
   searchType = 'title',
 ): Promise<ReturnType<typeof parseBookSearchHtml>> {
-  const url = `${OPAC_BASE}/search/search.action?searchType=${encodeURIComponent(searchType)}&q=${encodeURIComponent(keyword)}`;
-  const res = await session.http.get(url);
+  const u = new URL(`${OPAC_BASE}/search/searchList`);
+  u.searchParams.set('kw', keyword.trim());
+  u.searchParams.set('xc', '3');
+  u.searchParams.set('schoolid', '193');
+  u.searchParams.set('searchtype', searchType);
+  const res = await session.http.get(u.toString(), {
+    headers: {
+      'User-Agent': CampusEndpoints.chaoxingUserAgent,
+      Referer: `${OPAC_BASE}/`,
+    },
+  });
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`OPAC 检索失败: HTTP ${res.statusCode}`);
   }
@@ -290,7 +300,21 @@ export async function fetchLibraryBookDetail(
   session: SessionContext,
   detailParam: string,
 ): Promise<ReturnType<typeof parseBookDetailHtml>> {
-  const res = await session.http.postForm(`${OPAC_BASE}/detail/detail.action`, { detailParam });
+  const res = await session.http.postForm(
+    `${OPAC_BASE}/search/bookDetail`,
+    {
+      detailParam,
+      language: '',
+      xc: '3',
+      schoolid: '193',
+    },
+    {
+      headers: {
+        'User-Agent': CampusEndpoints.chaoxingUserAgent,
+        Referer: `${OPAC_BASE}/`,
+      },
+    },
+  );
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`OPAC 详情获取失败: HTTP ${res.statusCode}`);
   }

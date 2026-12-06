@@ -12,60 +12,96 @@ import {
 } from './rules';
 
 const PAN_BASE = 'https://pan-yz.cldisk.com';
+const SCHOOL_FID = '128516';
+const UPLOAD_PAGE_URL = `${PAN_BASE}/pcuserpan/upload?bigFile=0&yunpanFidEnc=&barrierFree=false&isSuperstarfirefly=`;
 
 export interface CloudiskSessionInfo {
   puid: string;
   token: string;
+  enc: string;
   rootFolderId?: string;
+}
+
+function pickJsVar(html: string, name: string): string {
+  const re = new RegExp(`(?:^|[;\\s])(?:(?:const|var|let)\\s+)?${name}\\s*=\\s*["']([^"'\\s+]+)["']`, 'gm');
+  let last = '';
+  for (const m of html.matchAll(re)) {
+    if (m[1]) last = m[1];
+  }
+  return last;
 }
 
 export async function ensureCloudiskSession(
   session: SessionContext,
   force = false,
 ): Promise<CloudiskSessionInfo> {
-  if (!force && session.state.cloudisk?.puid && session.state.cloudisk?.token) {
-    return session.state.cloudisk;
+  if (!force && session.state.cloudisk?.puid && session.state.cloudisk?.token && session.state.cloudisk?.enc) {
+    return {
+      puid: session.state.cloudisk.puid,
+      token: session.state.cloudisk.token,
+      enc: session.state.cloudisk.enc,
+      rootFolderId: session.state.cloudisk.rootFolderId,
+    };
   }
-  const res = await session.http.get(`${PAN_BASE}/pcuserpan/index`, {
-    headers: { 'User-Agent': CampusEndpoints.defaultMobileUserAgent },
+  const res = await session.http.get(`${PAN_BASE}/`, {
+    headers: {
+      'User-Agent': CampusEndpoints.defaultMobileUserAgent,
+      Referer: `${PAN_BASE}/`,
+    },
   });
-  if (res.finalUri.hostname.includes('passport2')) {
+  if (
+    res.finalUri.hostname.includes('passport') ||
+    (res.finalUri.hostname === 'sso.hunau.edu.cn' && res.finalUri.pathname.includes('login'))
+  ) {
     throw new SessionExpiredError('超星云盘登录已过期，请重新登录');
   }
+  const enc = pickJsVar(res.body, 'encstr');
+  const rootFolderId = pickJsVar(res.body, 'rootdir') || '0';
   const puid =
-    /puid\s*[:=]\s*["']?(\d+)["']?/.exec(res.body)?.[1] ??
-    session.cookieJar.getCookieValue('UID', 'chaoxing.com') ??
-    session.cookieJar.getCookieValue('_uid', 'chaoxing.com') ??
+    pickJsVar(res.body, 'currentPuid') ||
+    session.cookieJar.getCookieValue('UID', 'chaoxing.com') ||
+    session.cookieJar.getCookieValue('_uid', 'chaoxing.com') ||
     '';
-  const token =
-    /_token\s*[:=]\s*["']([a-zA-Z0-9]+)["']/.exec(res.body)?.[1] ??
-    /cx_p_token\s*[:=]\s*["']([a-zA-Z0-9]+)["']/.exec(res.body)?.[1] ??
-    '';
-  const rootFolderId =
-    /rootFolderId\s*[:=]\s*["']?(\d+)["']?/.exec(res.body)?.[1] ?? '0';
+  const token = pickJsVar(res.body, '_token');
 
-  if (!puid || !token) {
+  if (!puid || !token || !enc) {
     throw new SessionExpiredError('无法获取超星云盘凭证，请重新登录');
   }
 
-  session.state.cloudisk = { puid, token, rootFolderId };
+  session.state.cloudisk = { puid, token, enc, rootFolderId };
   session.markStateDirty();
-  return session.state.cloudisk;
+  return { puid, token, enc, rootFolderId };
 }
 
 export async function listCloudiskFiles(
   session: SessionContext,
   params: { parentId: string; page?: number; size?: number },
-): Promise<{ entries: CloudiskEntry[]; raw: Record<string, unknown> }> {
-  const info = await ensureCloudiskSession(session);
-  const u = new URL(`${PAN_BASE}/api/listres`);
+  isRetry = false,
+): Promise<{ entries: CloudiskEntry[]; totalCount: number; raw: Record<string, unknown> }> {
+  const info = await ensureCloudiskSession(session, isRetry);
+  const u = new URL(`${PAN_BASE}/opt/listres`);
   u.searchParams.set('puid', info.puid);
-  u.searchParams.set('_token', info.token);
+  u.searchParams.set('shareid', '0');
   u.searchParams.set('parentId', params.parentId || info.rootFolderId || '0');
   u.searchParams.set('page', String(params.page ?? 1));
   u.searchParams.set('size', String(params.size ?? 60));
+  u.searchParams.set('enc', info.enc);
+  u.searchParams.set('filterType', '');
+  u.searchParams.set('orderField', 'default');
+  u.searchParams.set('orderType', 'desc');
 
-  const res = await session.http.get(u.toString());
+  const res = await session.http.get(u.toString(), {
+    headers: {
+      Referer: `${PAN_BASE}/?_puid=${info.puid}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  if ((res.statusCode === 401 || res.statusCode === 403) && !isRetry) {
+    return listCloudiskFiles(session, params, true);
+  }
+  if (res.statusCode === 401 || res.statusCode === 403) {
+    throw new SessionExpiredError('超星云盘登录已过期，请重新登录');
+  }
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`获取云盘文件列表失败: HTTP ${res.statusCode}`);
   }
@@ -75,26 +111,59 @@ export async function listCloudiskFiles(
   } catch {
     throw new UpstreamChangedError('云盘列表响应格式异常');
   }
-  return { entries: parseCloudiskListEntries(json), raw: json };
+  const entries = parseCloudiskListEntries(json);
+  const totalCount = typeof json.totalCount === 'number' ? json.totalCount : entries.length;
+  return { entries, totalCount, raw: json };
 }
 
 export async function uploadCloudiskFile(
   session: SessionContext,
   params: { folderId: string; filename: string; contentBase64: string },
+  isRetry = false,
 ): Promise<Record<string, unknown>> {
-  const info = await ensureCloudiskSession(session);
+  const info = await ensureCloudiskSession(session, isRetry);
+  const genUrl = new URL(`${PAN_BASE}/pcuserpanUpload/generateUploadUrl`);
+  genUrl.searchParams.set('puid', info.puid);
+  genUrl.searchParams.set('folderUpload', 'false');
+  genUrl.searchParams.set('fldid', params.folderId || info.rootFolderId || '0');
+  genUrl.searchParams.set('_token', info.token);
+  genUrl.searchParams.set('fid', SCHOOL_FID);
+
+  const genRes = await session.http.get(genUrl.toString(), {
+    headers: {
+      Referer: UPLOAD_PAGE_URL,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  if ((genRes.statusCode === 401 || genRes.statusCode === 403) && !isRetry) {
+    return uploadCloudiskFile(session, params, true);
+  }
+  if (genRes.statusCode !== 200) {
+    throw new NetworkFailureError(`获取云盘上传地址失败: HTTP ${genRes.statusCode}`);
+  }
+  let genJson: Record<string, unknown>;
+  try {
+    genJson = JSON.parse(genRes.body) as Record<string, unknown>;
+  } catch {
+    throw new UpstreamChangedError('获取云盘上传地址响应格式异常');
+  }
+  const rawUploadUrl = String(genJson.uploadUrl ?? '');
+  if (!rawUploadUrl) {
+    throw new UpstreamChangedError('获取云盘上传地址失败');
+  }
+  const uploadUrl = rawUploadUrl.startsWith('http') ? rawUploadUrl : `${PAN_BASE}${rawUploadUrl}`;
+
   const bytes = base64ToBytes(params.contentBase64);
   const form = new FormData();
-  form.append('puid', info.puid);
-  form.append('_token', info.token);
-  form.append('fldid', params.folderId || info.rootFolderId || '0');
   form.append('file', new Blob([bytes.buffer as ArrayBuffer], { type: 'application/octet-stream' }), params.filename);
 
-  const cookieHeader = session.cookieJar.cookieHeaderFor(new URL(`${PAN_BASE}/upload/uploadfile`));
-  const res = await fetch(`${PAN_BASE}/upload/uploadfile`, {
+  const cookieHeader = session.cookieJar.cookieHeaderFor(new URL(uploadUrl));
+  const res = await fetch(uploadUrl, {
     method: 'POST',
     headers: {
       ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      Origin: PAN_BASE,
+      Referer: UPLOAD_PAGE_URL,
       'User-Agent': CampusEndpoints.defaultMobileUserAgent,
     },
     body: form,
@@ -103,39 +172,75 @@ export async function uploadCloudiskFile(
   if (!res.ok) {
     throw new NetworkFailureError(`云盘上传失败: HTTP ${res.status}`);
   }
-  return (await res.json()) as Record<string, unknown>;
+  const upJson = (await res.json()) as Record<string, unknown>;
+  if (upJson.result !== true || !upJson.data || typeof upJson.data !== 'object') {
+    throw new UpstreamChangedError(`云盘上传失败: ${String(upJson.msg ?? '未知错误')}`);
+  }
+  return upJson.data as Record<string, unknown>;
 }
 
 export async function downloadCloudiskFile(
   session: SessionContext,
   params: { resid: string; encryptedId: string; puid?: string; folderId?: string },
+  isRetry = false,
 ): Promise<Uint8Array> {
-  const info = await ensureCloudiskSession(session);
-  const u = new URL(`${PAN_BASE}/api/download`);
+  const info = await ensureCloudiskSession(session, isRetry);
+  const u = new URL(`${PAN_BASE}/download/downloadFileV2`);
+  u.searchParams.set('fleid', params.resid);
   u.searchParams.set('puid', params.puid || info.puid);
-  u.searchParams.set('_token', info.token);
-  u.searchParams.set('resid', params.resid);
+  u.searchParams.set('currentFolderId', params.folderId || info.rootFolderId || '0');
+  u.searchParams.set('p_auth_token', '');
   u.searchParams.set('encryptedId', params.encryptedId);
-  if (params.folderId) u.searchParams.set('fldid', params.folderId);
+  u.searchParams.set('auditRecordIdEnc', '');
 
-  const res = await session.http.get(u.toString());
-  if (res.statusCode !== 200) {
-    throw new NetworkFailureError(`云盘下载失败: HTTP ${res.statusCode}`);
+  const res = await session.http.get(u.toString(), {
+    followRedirects: false,
+    headers: {
+      Referer: `${PAN_BASE}/?_puid=${info.puid}`,
+    },
+  });
+  if ((res.statusCode === 401 || res.statusCode === 403) && !isRetry) {
+    return downloadCloudiskFile(session, params, true);
   }
-  return res.rawBytes;
+  const loc = res.headers.get('location');
+  if (res.statusCode !== 302 || !loc) {
+    throw new NetworkFailureError(`获取云盘下载地址失败: HTTP ${res.statusCode}`);
+  }
+  const fileUrl = new URL(loc, `${PAN_BASE}/`).toString();
+  const fileRes = await session.http.get(fileUrl, {
+    headers: { Referer: `${PAN_BASE}/?_puid=${info.puid}` },
+  });
+  if (fileRes.statusCode !== 200) {
+    throw new NetworkFailureError(`云盘下载失败: HTTP ${fileRes.statusCode}`);
+  }
+  return fileRes.rawBytes;
 }
 
 export async function deleteCloudiskFile(
   session: SessionContext,
   params: { resid: string; encryptedId: string; puid?: string },
+  isRetry = false,
 ): Promise<{ deleted: true }> {
-  const info = await ensureCloudiskSession(session);
-  const res = await session.http.postForm(`${PAN_BASE}/api/delres`, {
-    puid: params.puid || info.puid,
-    _token: info.token,
-    resid: params.resid,
-    encryptedId: params.encryptedId,
-  });
+  const info = await ensureCloudiskSession(session, isRetry);
+  const res = await session.http.postForm(
+    `${PAN_BASE}/opt/delres`,
+    {
+      resids: params.resid,
+      resourcetype: '0',
+      puids: params.puid || info.puid,
+      encryptedids: params.encryptedId,
+    },
+    {
+      headers: {
+        Origin: PAN_BASE,
+        Referer: `${PAN_BASE}/?_puid=${info.puid}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    },
+  );
+  if ((res.statusCode === 401 || res.statusCode === 403) && !isRetry) {
+    return deleteCloudiskFile(session, params, true);
+  }
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`云盘删除失败: HTTP ${res.statusCode}`);
   }

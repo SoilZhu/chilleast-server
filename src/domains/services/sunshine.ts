@@ -184,7 +184,11 @@ async function sunPostGbk(
 }
 
 export async function fetchSunshineDepartments(session: SessionContext) {
-  const raw = await sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' });
+  const [formHtml, raw] = await Promise.all([
+    sunGetGbk(session, '/form.aspx?type=2').catch(() => ''),
+    sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' }),
+  ]);
+  const identity = formHtml ? parseSunshineFormHtml(formHtml).identity : undefined;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const rows = Array.isArray(parsed.rows)
@@ -194,10 +198,9 @@ export async function fetchSunshineDepartments(session: SessionContext) {
         : Array.isArray(parsed)
           ? parsed
           : [];
-    return { departments: rows, identity: undefined };
+    return { departments: rows, identity };
   } catch {
-    const html = await sunGetGbk(session, '/form.aspx?type=2');
-    return parseSunshineFormHtml(html);
+    return formHtml ? parseSunshineFormHtml(formHtml) : { departments: [], identity };
   }
 }
 
