@@ -16,8 +16,8 @@ const OPAC_BASE = 'http://superlib.hunau.edu.cn/opac';
 const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Mobile Safari/537.36';
 
-async function ensureSeatSession(session: SessionContext): Promise<void> {
-  if (session.cookieJar.getCookieValue('fid', 'office.chaoxing.com')) return;
+async function ensureSeatSession(session: SessionContext, force = false): Promise<void> {
+  if (!force && session.cookieJar.getCookieValue('JSESSIONID', 'office.chaoxing.com')) return;
   await session.http
     .get(`${OFFICE_BASE}/front/third/apps/seat/index?fidEnc=${DEPT_ID_ENC}`, {
       headers: { 'User-Agent': MOBILE_UA },
@@ -25,13 +25,25 @@ async function ensureSeatSession(session: SessionContext): Promise<void> {
     .catch(() => {});
 }
 
-async function officeGetJson(session: SessionContext, url: string, defaultError: string): Promise<Record<string, unknown>> {
-  await ensureSeatSession(session);
+async function officeGetJson(
+  session: SessionContext,
+  url: string,
+  defaultError: string,
+  isRetry = false,
+): Promise<Record<string, unknown>> {
+  await ensureSeatSession(session, isRetry);
   const res = await session.http.get(url, { headers: { 'User-Agent': MOBILE_UA } });
   if (res.statusCode !== 200) {
     throw new NetworkFailureError(`${defaultError}: HTTP ${res.statusCode}`);
   }
-  return parseLibraryResponseMap(res.body, defaultError);
+  try {
+    return parseLibraryResponseMap(res.body, defaultError);
+  } catch (err) {
+    if (!isRetry && err instanceof CampusError && err.code === 'library_error') {
+      return officeGetJson(session, url, defaultError, true);
+    }
+    throw err;
+  }
 }
 
 export async function fetchLibrarySeatsIndex(session: SessionContext): Promise<unknown> {

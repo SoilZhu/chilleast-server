@@ -22,7 +22,8 @@ export const CampusEndpoints = {
   xgxtWapUrl: 'https://xgxt.hunau.edu.cn/wap/main/welcome',
 
   repairsBaseUrl: 'https://bxpt.hunau.edu.cn',
-  repairsCasUrl: 'https://bxpt.hunau.edu.cn/relax/sso/cas/login',
+  // CAS service whitelist requires http://; defaultUpgradeInsecureHosts upgrades the ticket hop to https://.
+  repairsCasUrl: 'http://bxpt.hunau.edu.cn/relax/sso/cas/login',
   repairsIndexUrl: 'https://bxpt.hunau.edu.cn/relax/mobile/index.html',
 
   ydjwxtBaseUrl: 'https://ydjwxt.hunau.edu.cn',
