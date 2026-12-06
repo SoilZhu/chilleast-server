@@ -3,6 +3,8 @@ import { cors } from 'hono/cors';
 import type { Env } from './env';
 import { CampusError, errorJson, okJson } from './core/errors';
 import { authRoutes } from './domains/auth/routes';
+import { academicRoutes } from './domains/academic/routes';
+import { noticeRoutes, studyRoutes } from './domains/study/routes';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -46,5 +48,8 @@ for (const path of ['/api/health', '/api', '/api/']) {
 }
 
 app.route('/api/auth', authRoutes);
+app.route('/api/academic', academicRoutes);
+app.route('/api/study', studyRoutes);
+app.route('/api/campus/notices', noticeRoutes);
 
 export default app;
