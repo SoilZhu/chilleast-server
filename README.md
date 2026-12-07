@@ -24,6 +24,7 @@
 
 ```bash
 npm install
+cp .dev.vars.example .dev.vars   # 本地开发必填 SESSION_KEY
 
 # 本地开发
 npm run dev
@@ -41,8 +42,8 @@ npm run deploy:dev
 ## 开发与测试
 
 ```bash
-npm run typecheck
-npm test
+npm run check        # typecheck + biome lint + vitest
+npx wrangler deploy --dry-run
 ```
 
 ---
@@ -50,3 +51,10 @@ npm test
 ## 接口契约
 
 所有端点均遵循 `chilleast_core` 定义的统一响应信封与分域契约。
+
+---
+
+## 开源协议与商标声明
+
+- **源代码协议**：采用 [MIT License](LICENSE) 开源。
+- **商标与名称限制**：MIT 协议仅授权源代码本身，**不授予**使用 **ChillEast**、**自在东湖** 等项目名称、Logo、标识或相关域名的权利。详见 [TRADEMARK.md](TRADEMARK.md)。

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import app from '../src/index';
-import { SessionContext, sealSessionContext } from '../src/core/session';
+import { SessionContext, getSessionSecret, sealSessionContext } from '../src/core/session';
 import { decodeCimsUri, parsePortalIdentity } from '../src/domains/auth/cims';
 import type { Env } from '../src/env';
 
@@ -23,6 +23,12 @@ describe('Auth & Health routes', () => {
     const body2 = (await r2.json()) as { ok: boolean; data: { sessionKeyConfigured: boolean } };
     expect(body2.ok).toBe(true);
     expect(body2.data.sessionKeyConfigured).toBe(true);
+  });
+
+  it('getSessionSecret throws when SESSION_KEY is missing or too short', () => {
+    expect(() => getSessionSecret({})).toThrow('SESSION_KEY');
+    expect(() => getSessionSecret({ SESSION_KEY: 'too-short' })).toThrow('SESSION_KEY');
+    expect(getSessionSecret(testEnv)).toBe(testEnv.SESSION_KEY);
   });
 
   it('POST /api/auth/login validates json and credentials', async () => {

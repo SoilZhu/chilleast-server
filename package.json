@@ -2,19 +2,23 @@
   "name": "chilleast-server",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "deploy:dev": "wrangler deploy --env dev",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "lint": "biome lint .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
     "hono": "^4.7.0",
     "node-html-parser": "^7.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
     "@cloudflare/workers-types": "^5.0.0",
     "@types/node": "^22.0.0",
     "ajv": "^8.17.1",
