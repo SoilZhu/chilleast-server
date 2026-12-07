@@ -15,6 +15,11 @@
       "custom_domain": true
     }
   ],
+  "previews": {
+    "vars": {
+      "SERVICE_NAME": "chilleast-server-preview"
+    }
+  },
   "env": {
     "dev": {
       "name": "chilleast-server-dev",
