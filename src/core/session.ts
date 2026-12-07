@@ -66,9 +66,11 @@ export class SessionContext {
 }
 
 export function getSessionSecret(env: Env): string {
-  return env.SESSION_KEY && env.SESSION_KEY.length >= 16
-    ? env.SESSION_KEY
-    : 'chilleast-dev-insecure-session-key-change-me';
+  const key = env.SESSION_KEY?.trim() ?? '';
+  if (key.length < 16) {
+    throw new Error('SESSION_KEY is not configured or too short (minimum 16 chars)');
+  }
+  return key;
 }
 
 export function extractSessionToken(c: Context): string | null {

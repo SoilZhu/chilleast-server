@@ -1,0 +1,7 @@
+# local dev secrets (never commit .dev.vars)
+# 32+ chars base64/random secret for AES-GCM stateless X-Client-Session tokens
+SESSION_KEY=replace-with-local-dev-secret-at-least-32-chars
+# Optional: HMAC pepper and ICS service config
+# ACCOUNT_PEPPER=
+# ICS_BASE_URL=https://ics.chilleast.soilzhu.su
+# ICS_API_KEY=
