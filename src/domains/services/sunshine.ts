@@ -364,18 +364,48 @@ export async function submitSunshineAppeal(
     throw new BadRequestError('标题和内容不能为空', 'bad_request');
   }
   await ensureSunshineSession(session);
+
+  let username = fields.username ?? '';
+  let cardCode = fields.CardCode ?? fields.cardCode ?? '';
+  if (!username || !cardCode) {
+    const formHtml = await sunGetGbk(session, '/form.aspx?type=2').catch(() => '');
+    const identity = formHtml ? parseSunshineIdentityHtml(formHtml) : null;
+    if (identity) {
+      username ||= identity.name;
+      cardCode ||= identity.cardCode;
+    }
+  }
+
+  const depid = fields.depid ?? fields.deptId ?? '';
+  let depname = fields.depname ?? fields.deptName ?? '';
+  if (depid && !depname) {
+    const rawDepts = await sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' }).catch(() => '');
+    try {
+      const parsed = JSON.parse(rawDepts) as Record<string, unknown>;
+      const rows = Array.isArray(parsed.rows) ? parsed.rows : Array.isArray(parsed.data) ? parsed.data : [];
+      const match = rows.find(
+        (r) => r && typeof r === 'object' && String((r as Record<string, unknown>).Company_code ?? (r as Record<string, unknown>).code ?? '') === depid,
+      ) as Record<string, unknown> | undefined;
+      if (match) {
+        depname = String(match.Company_name ?? match.name ?? '');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const upstreamFields: Record<string, string> = {
     type1: fields.type1 ?? fields.type ?? '',
-    depid: fields.depid ?? fields.deptId ?? '',
-    depname: fields.depname ?? fields.deptName ?? '',
+    depid,
+    depname,
     title: fields.title.trim(),
     content: fields.content.trim(),
-    username: fields.username ?? '',
+    username,
     telphone: (fields.telphone ?? fields.phone ?? '').trim(),
     email: (fields.email ?? '').trim(),
     finishtime: fields.finishtime ?? fields.finishTime ?? '',
     captchas: fields.captchas ?? '',
-    CardCode: fields.CardCode ?? fields.cardCode ?? '',
+    CardCode: cardCode,
   };
   const body = encodeGbkForm(upstreamFields);
   const res = await session.http.request('POST', `${SUN_BASE}/AJAX/form.ashx?AFlag=insert`, {

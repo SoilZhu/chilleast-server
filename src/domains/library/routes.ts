@@ -58,6 +58,13 @@ libraryRoutes.get('/seats/used', async (c) => {
 });
 
 libraryRoutes.get('/levels', async (c) => {
+  const roomIdParam = c.req.query('roomId');
+  const dayParam = c.req.query('day')?.trim();
+  if (roomIdParam && dayParam) {
+    const roomId = Number.parseInt(roomIdParam, 10);
+    if (Number.isNaN(roomId)) throw new BadRequestError('无效的 roomId 参数', 'bad_request');
+    return okJson(c, await checkLibraryReserveWindow(c.get('session'), roomId, dayParam));
+  }
   const type = Number.parseInt(c.req.query('type') ?? '0', 10);
   return okJson(
     c,

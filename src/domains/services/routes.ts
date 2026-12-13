@@ -47,7 +47,8 @@ sunshineRoutes.get('/detail', async (c) => {
 });
 sunshineRoutes.post('/submit', async (c) => {
   const body = await c.req.json<Record<string, string>>();
-  return okJson(c, await submitSunshineAppeal(c.get('session'), body));
+  const res = await submitSunshineAppeal(c.get('session'), body);
+  return okJson(c, res.result);
 });
 
 export const repairRoutes = new Hono<{ Bindings: Env }>();
