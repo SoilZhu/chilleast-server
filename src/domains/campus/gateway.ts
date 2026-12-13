@@ -21,7 +21,7 @@ const DORM_OAUTH_URL =
   'https://auth.chaoxing.com/connect/oauth2/authorize?appid=38dd1e4799a442628765c36f825e9a31&redirect_uri=https%3A%2F%2Fgy.hunau.edu.cn%2Fapp%2Fcontent%2Fmain%2Fsitemap%3FappId%3D38dd1e4799a442628765c36f825e9a31%26appKey%3DYnh108tM4EO5412U%26uid%3D22073114%26fidEnc%3Da915b52ee0aa18ad%26mappId%3D7710759%26formid%3D&response_type=code&scope=snsapi_base&state=128516';
 const FACTORY_CODE = 'E013';
 
-async function ensureFinServOpenId(session: SessionContext, force = false): Promise<string> {
+export async function ensureFinServOpenId(session: SessionContext, force = false): Promise<string> {
   if (!force && session.state.finServ?.openid) {
     return session.state.finServ.openid;
   }

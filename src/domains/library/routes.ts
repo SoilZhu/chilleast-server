@@ -6,6 +6,7 @@ import {
   cancelLibrarySeat,
   fetchLibraryBookDetail,
   fetchLibraryLevels,
+  fetchLibraryReserveHistory,
   fetchLibraryRooms,
   fetchLibrarySeatGrid,
   fetchLibrarySeatsIndex,
@@ -122,6 +123,23 @@ libraryRoutes.post('/seats/cancel', async (c) => {
   const body = await c.req.json<{ reserveId?: number }>();
   if (!body.reserveId) throw new BadRequestError('缺少 reserveId 参数', 'bad_request');
   return okJson(c, await cancelLibrarySeat(c.get('session'), body.reserveId));
+});
+
+libraryRoutes.get('/reserve-history', async (c) => {
+  const rawIndexId = c.req.query('indexId');
+  const rawPageSize = c.req.query('pageSize');
+  const rawType = c.req.query('type');
+  const indexId = rawIndexId != null ? Number.parseInt(rawIndexId, 10) : 0;
+  const pageSize = rawPageSize != null ? Number.parseInt(rawPageSize, 10) : 20;
+  const type = rawType != null ? Number.parseInt(rawType, 10) : -1;
+  return okJson(
+    c,
+    await fetchLibraryReserveHistory(c.get('session'), {
+      indexId: Number.isNaN(indexId) ? 0 : indexId,
+      pageSize: Number.isNaN(pageSize) ? 20 : pageSize,
+      type: Number.isNaN(type) ? -1 : type,
+    }),
+  );
 });
 
 libraryRoutes.get('/books', async (c) => {

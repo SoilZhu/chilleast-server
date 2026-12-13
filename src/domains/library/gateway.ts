@@ -62,6 +62,25 @@ export async function fetchLibrarySeatsIndex(session: SessionContext): Promise<u
   return map.data ?? map;
 }
 
+export async function fetchLibraryReserveHistory(
+  session: SessionContext,
+  params: { indexId?: number; pageSize?: number; type?: number },
+): Promise<{ reserveList: unknown[]; exitNextPage: boolean }> {
+  const u = new URL(`${OFFICE_BASE}/data/apps/seat/reservelist`);
+  u.searchParams.set('indexId', String(params.indexId ?? 0));
+  u.searchParams.set('pageSize', String(params.pageSize ?? 20));
+  u.searchParams.set('type', String(params.type ?? -1));
+  u.searchParams.set('fidEnc', DEPT_ID_ENC);
+  u.searchParams.set('showQrCode', '0');
+
+  const map = await officeGetJson(session, u.toString(), '获取图书馆预约记录失败');
+  const data = (map.data ?? {}) as Record<string, unknown>;
+  return {
+    reserveList: Array.isArray(data.reserveList) ? data.reserveList : [],
+    exitNextPage: data.exitNextPage === true,
+  };
+}
+
 export async function fetchLibraryRooms(session: SessionContext, day: string): Promise<unknown> {
   const map = await officeGetJson(
     session,

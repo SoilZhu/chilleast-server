@@ -3,9 +3,11 @@ import type { Env } from '../../env';
 import { BadRequestError, okJson } from '../../core/errors';
 import { requireSession } from '../../core/middleware';
 import {
+  fetchSunshineCompletedLetters,
   fetchSunshineDepartments,
   fetchSunshineDetail,
   fetchSunshineLetters,
+  fetchSunshineMyTickets,
   submitSunshineAppeal,
 } from './sunshine';
 import {
@@ -25,6 +27,17 @@ sunshineRoutes.use('*', requireSession);
 
 sunshineRoutes.get('/departments', async (c) => okJson(c, await fetchSunshineDepartments(c.get('session'))));
 sunshineRoutes.get('/letters', async (c) => okJson(c, await fetchSunshineLetters(c.get('session'))));
+sunshineRoutes.get('/completed-letters', async (c) => {
+  const rawPageIndex = c.req.query('pageIndex');
+  const rawPageSize = c.req.query('pageSize');
+  const pageIndex = rawPageIndex != null ? Number.parseInt(rawPageIndex, 10) : 1;
+  const pageSize = rawPageSize != null ? Number.parseInt(rawPageSize, 10) : 20;
+  return okJson(
+    c,
+    await fetchSunshineCompletedLetters(c.get('session'), { pageIndex, pageSize }),
+  );
+});
+sunshineRoutes.get('/my-tickets', async (c) => okJson(c, await fetchSunshineMyTickets(c.get('session'))));
 sunshineRoutes.get('/detail', async (c) => {
   const id = c.req.query('id')?.trim();
   if (!id) throw new BadRequestError('缺少 id 参数', 'bad_request');
