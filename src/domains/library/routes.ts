@@ -4,6 +4,7 @@ import { BadRequestError, okJson } from '../../core/errors';
 import { requireSession } from '../../core/middleware';
 import {
   cancelLibrarySeat,
+  checkLibraryReserveWindow,
   fetchLibraryBookDetail,
   fetchLibraryLevels,
   fetchLibraryReserveHistory,
@@ -30,6 +31,15 @@ libraryRoutes.get('/rooms', async (c) => {
   return okJson(c, await fetchLibraryRooms(c.get('session'), day));
 });
 
+libraryRoutes.get('/seats/reserve-window/check', async (c) => {
+  const roomId = Number.parseInt(c.req.query('roomId') ?? '', 10);
+  const day = c.req.query('day')?.trim();
+  if (Number.isNaN(roomId) || !day) {
+    throw new BadRequestError('缺少或无效的 roomId 或 day 参数', 'bad_request');
+  }
+  return okJson(c, await checkLibraryReserveWindow(c.get('session'), roomId, day));
+});
+
 libraryRoutes.get('/seats/grid', async (c) => {
   const roomId = Number.parseInt(c.req.query('roomId') ?? '', 10);
   if (Number.isNaN(roomId)) throw new BadRequestError('缺少或无效的 roomId 参数', 'bad_request');
@@ -48,6 +58,13 @@ libraryRoutes.get('/seats/used', async (c) => {
 });
 
 libraryRoutes.get('/levels', async (c) => {
+  const roomIdParam = c.req.query('roomId');
+  const dayParam = c.req.query('day')?.trim();
+  if (roomIdParam && dayParam) {
+    const roomId = Number.parseInt(roomIdParam, 10);
+    if (Number.isNaN(roomId)) throw new BadRequestError('无效的 roomId 参数', 'bad_request');
+    return okJson(c, await checkLibraryReserveWindow(c.get('session'), roomId, dayParam));
+  }
   const type = Number.parseInt(c.req.query('type') ?? '0', 10);
   return okJson(
     c,

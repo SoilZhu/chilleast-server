@@ -5,7 +5,7 @@ import { NetworkFailureError, UpstreamChangedError } from '../../core/errors';
 // Homework (Chaoxing HTML)
 // ============================================================================
 
-export type HomeworkStatus = 'pending' | 'completed' | 'archived';
+export type HomeworkStatus = 0 | 1 | 2;
 
 export interface HomeworkModel {
   id: string;
@@ -82,7 +82,7 @@ export function parseHomeworkListHtml(
     }
 
     const status: HomeworkStatus =
-      statusText !== '未提交' ? 'completed' : !isGray ? 'pending' : 'archived';
+      statusText !== '未提交' ? 1 : !isGray ? 0 : 2;
 
     const endTime = remainTimeStr ? parseRemainTime(remainTimeStr, now) : null;
     results.push({
@@ -113,6 +113,7 @@ export interface NoticeItem {
   sendTime: string;
   isRead: boolean;
   hasRedDot: boolean;
+  redDot: '0' | '1';
   countAll: number;
   countRead: number;
 }
@@ -120,6 +121,7 @@ export interface NoticeItem {
 export interface NoticeResult {
   notices: NoticeItem[];
   lastValue?: string;
+  nextLastValue?: string;
   hasMore: boolean;
 }
 
@@ -164,6 +166,7 @@ export function parseNoticeListJson(data: Record<string, unknown>): NoticeResult
         sendTime,
         isRead: isReadVal === 1,
         hasRedDot: isReadVal === 0,
+        redDot: isReadVal === 0 ? '0' : '1',
         countAll: Number(item.count_all ?? 0) || 0,
         countRead: Number(item.count_read ?? 0) || 0,
       };
@@ -172,6 +175,7 @@ export function parseNoticeListJson(data: Record<string, unknown>): NoticeResult
   return {
     notices: items,
     lastValue: nextLastValue,
+    nextLastValue,
     hasMore: Boolean(nextLastValue && nextLastValue.length > 0),
   };
 }

@@ -21,7 +21,11 @@ academicRoutes.get('/timetable', async (c) => {
   if (weekParam && (Number.isNaN(week) || week! < 1 || week! > 30)) {
     throw new BadRequestError('week 参数无效', 'bad_request');
   }
-  const result = await fetchTimetable(session, { week });
+  const raw = c.req.query('raw') !== 'false' && Boolean(week);
+  const result = await fetchTimetable(session, { week, raw });
+  if (raw && result.raw) {
+    return okJson(c, result.raw);
+  }
   return okJson(c, {
     courses: result.courses,
     firstWeekMonday: c.req.query('firstWeekMonday') ?? result.firstWeekMonday,

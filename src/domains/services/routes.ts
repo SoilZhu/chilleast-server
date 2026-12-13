@@ -8,6 +8,7 @@ import {
   fetchSunshineDetail,
   fetchSunshineLetters,
   fetchSunshineMyTickets,
+  fetchSunshineStatistics,
   submitSunshineAppeal,
 } from './sunshine';
 import {
@@ -26,6 +27,7 @@ export const sunshineRoutes = new Hono<{ Bindings: Env }>();
 sunshineRoutes.use('*', requireSession);
 
 sunshineRoutes.get('/departments', async (c) => okJson(c, await fetchSunshineDepartments(c.get('session'))));
+sunshineRoutes.get('/statistics', async (c) => okJson(c, await fetchSunshineStatistics(c.get('session'))));
 sunshineRoutes.get('/letters', async (c) => okJson(c, await fetchSunshineLetters(c.get('session'))));
 sunshineRoutes.get('/completed-letters', async (c) => {
   const rawPageIndex = c.req.query('pageIndex');
@@ -45,7 +47,8 @@ sunshineRoutes.get('/detail', async (c) => {
 });
 sunshineRoutes.post('/submit', async (c) => {
   const body = await c.req.json<Record<string, string>>();
-  return okJson(c, await submitSunshineAppeal(c.get('session'), body));
+  const res = await submitSunshineAppeal(c.get('session'), body);
+  return okJson(c, res.result);
 });
 
 export const repairRoutes = new Hono<{ Bindings: Env }>();

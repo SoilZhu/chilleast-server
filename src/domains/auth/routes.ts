@@ -35,6 +35,7 @@ authRoutes.post('/login', async (c) => {
     c,
     {
       student: result.identity,
+      profile: result.identity,
     },
     { message: '登录成功' },
   );

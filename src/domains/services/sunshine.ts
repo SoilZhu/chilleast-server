@@ -203,12 +203,35 @@ async function sunPostGbk(
   return res.body;
 }
 
+export async function fetchSunshineStatistics(session: SessionContext): Promise<{
+  total: string;
+  processing: string;
+  completed: string;
+}> {
+  const raw = await sunPostGbk(session, '/AJAX/index.ashx?AFlag=Statistics', {});
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new UpstreamChangedError('阳光服务统计响应格式异常');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new UpstreamChangedError('阳光服务统计响应格式异常');
+  }
+  const obj = parsed as Record<string, unknown>;
+  return {
+    total: String(obj.TCount ?? obj.total ?? '0'),
+    processing: String(obj.ZCount ?? obj.processing ?? '0'),
+    completed: String(obj.YCount ?? obj.completed ?? '0'),
+  };
+}
+
 export async function fetchSunshineDepartments(session: SessionContext) {
   const [formHtml, raw] = await Promise.all([
     sunGetGbk(session, '/form.aspx?type=2').catch(() => ''),
     sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' }),
   ]);
-  const identity = formHtml ? parseSunshineFormHtml(formHtml).identity : undefined;
+  const identity = formHtml ? parseSunshineIdentityHtml(formHtml) : null;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const rows = Array.isArray(parsed.rows)
@@ -220,7 +243,7 @@ export async function fetchSunshineDepartments(session: SessionContext) {
           : [];
     return { departments: rows, identity };
   } catch {
-    return formHtml ? parseSunshineFormHtml(formHtml) : { departments: [], identity };
+    return formHtml ? { ...parseSunshineFormHtml(formHtml), identity } : { departments: [], identity };
   }
 }
 
@@ -336,12 +359,55 @@ export async function fetchSunshineDetail(session: SessionContext, id: string) {
 export async function submitSunshineAppeal(
   session: SessionContext,
   fields: Record<string, string>,
-): Promise<{ success: boolean }> {
+): Promise<{ result: string; success: boolean }> {
   if (!fields.title || !fields.content) {
     throw new BadRequestError('标题和内容不能为空', 'bad_request');
   }
   await ensureSunshineSession(session);
-  const body = encodeGbkForm(fields);
+
+  let username = fields.username ?? '';
+  let cardCode = fields.CardCode ?? fields.cardCode ?? '';
+  if (!username || !cardCode) {
+    const formHtml = await sunGetGbk(session, '/form.aspx?type=2').catch(() => '');
+    const identity = formHtml ? parseSunshineIdentityHtml(formHtml) : null;
+    if (identity) {
+      username ||= identity.name;
+      cardCode ||= identity.cardCode;
+    }
+  }
+
+  const depid = fields.depid ?? fields.deptId ?? '';
+  let depname = fields.depname ?? fields.deptName ?? '';
+  if (depid && !depname) {
+    const rawDepts = await sunPostGbk(session, '/AJAX/form.ashx', { AFlag: 'LoadCompany' }).catch(() => '');
+    try {
+      const parsed = JSON.parse(rawDepts) as Record<string, unknown>;
+      const rows = Array.isArray(parsed.rows) ? parsed.rows : Array.isArray(parsed.data) ? parsed.data : [];
+      const match = rows.find(
+        (r) => r && typeof r === 'object' && String((r as Record<string, unknown>).Company_code ?? (r as Record<string, unknown>).code ?? '') === depid,
+      ) as Record<string, unknown> | undefined;
+      if (match) {
+        depname = String(match.Company_name ?? match.name ?? '');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const upstreamFields: Record<string, string> = {
+    type1: fields.type1 ?? fields.type ?? '',
+    depid,
+    depname,
+    title: fields.title.trim(),
+    content: fields.content.trim(),
+    username,
+    telphone: (fields.telphone ?? fields.phone ?? '').trim(),
+    email: (fields.email ?? '').trim(),
+    finishtime: fields.finishtime ?? fields.finishTime ?? '',
+    captchas: fields.captchas ?? '',
+    CardCode: cardCode,
+  };
+  const body = encodeGbkForm(upstreamFields);
   const res = await session.http.request('POST', `${SUN_BASE}/AJAX/form.ashx?AFlag=insert`, {
     followRedirects: false,
     headers: {
@@ -354,5 +420,7 @@ export async function submitSunshineAppeal(
   if (res.statusCode >= 400) {
     throw new NetworkFailureError(`阳光服务提交失败: HTTP ${res.statusCode}`);
   }
-  return { success: true };
+  const trimmed = res.body.trim();
+  const result = ['1', '2', 'errer'].includes(trimmed) ? trimmed : 'unknown';
+  return { result, success: result === '1' };
 }
