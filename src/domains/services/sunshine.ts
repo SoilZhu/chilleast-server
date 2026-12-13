@@ -121,6 +121,25 @@ export function parseSunshineFormHtml(html: string): {
   return { departments, identity };
 }
 
+export function parseSunshineIdentityHtml(html: string): {
+  cardCode: string;
+  name: string;
+  phone: string;
+  email: string;
+} | null {
+  const doc = parseHtml(html);
+  const val = (id: string) => doc.getElementById(id)?.getAttribute('value')?.trim() ?? '';
+  const cardCode = val('h_CardCode');
+  const name = val('UserName');
+  if (!cardCode || !name) return null;
+  return {
+    cardCode,
+    name,
+    phone: val('telPhone'),
+    email: val('email'),
+  };
+}
+
 async function ensureSunshineSession(session: SessionContext, force = false): Promise<void> {
   if (!force && session.cookieJar.getCookieValue('ASP.NET_SessionId', 'sun.hunau.edu.cn')) return;
   const res = await session.http.get(SUN_OAUTH_URL, {
@@ -155,6 +174,7 @@ async function sunPostGbk(
   path: string,
   form: Record<string, string>,
   isRetry = false,
+  refererPath = '/form.aspx?type=2',
 ): Promise<string> {
   await ensureSunshineSession(session, isRetry);
   const body = Object.entries(form)
@@ -164,7 +184,7 @@ async function sunPostGbk(
     followRedirects: false,
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
-      Referer: `${SUN_BASE}/form.aspx?type=2`,
+      Referer: `${SUN_BASE}${refererPath}`,
     },
     body,
     decodeBody: decodeGbkBytes,
@@ -174,7 +194,7 @@ async function sunPostGbk(
     res.finalUri.hostname === 'sso.hunau.edu.cn' ||
     res.body.includes('cas/login')
   ) {
-    if (!isRetry) return sunPostGbk(session, path, form, true);
+    if (!isRetry) return sunPostGbk(session, path, form, true, refererPath);
     throw new SessionExpiredError('阳光服务登录已过期');
   }
   if (res.statusCode !== 200) {
@@ -211,6 +231,94 @@ export async function fetchSunshineLetters(session: SessionContext) {
   } catch {
     throw new UpstreamChangedError('阳光服务列表响应格式异常');
   }
+}
+
+export async function fetchSunshineCompletedLetters(
+  session: SessionContext,
+  params: { pageIndex?: number; pageSize?: number },
+): Promise<{
+  total: number;
+  pageIndex: number;
+  pageSize: number;
+  items: SunshineLetter[];
+}> {
+  const pageIndex = params.pageIndex ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  if (!Number.isInteger(pageIndex) || pageIndex < 1 || pageIndex > 1_000_000) {
+    throw new BadRequestError('pageIndex 参数无效', 'bad_request');
+  }
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
+    throw new BadRequestError('pageSize 参数无效', 'bad_request');
+  }
+
+  const raw = await sunPostGbk(
+    session,
+    `/AJAX/form.ashx?AFlag=SuggestList&pageSize=${pageSize}&pageIndex=${pageIndex}`,
+    {},
+    false,
+    '/listsuggest.aspx',
+  );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  const obj = parsed as Record<string, unknown>;
+  const rawList = obj.items ?? obj.rows;
+  if (!Array.isArray(rawList) || rawList.some((row) => !row || typeof row !== 'object')) {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  const items = parseSunshineLettersJson(obj);
+  const parsedTotal = Number.parseInt(String(obj.total ?? ''), 10);
+  const parsedPageIndex = Number.parseInt(String(obj.pageIndex ?? ''), 10);
+  const parsedPageSize = Number.parseInt(String(obj.pageSize ?? ''), 10);
+  return {
+    total: Number.isNaN(parsedTotal) ? items.length : parsedTotal,
+    pageIndex: Number.isNaN(parsedPageIndex) ? pageIndex : parsedPageIndex,
+    pageSize: Number.isNaN(parsedPageSize) ? pageSize : parsedPageSize,
+    items,
+  };
+}
+
+export async function fetchSunshineMyTickets(
+  session: SessionContext,
+): Promise<SunshineTicketDetail[]> {
+  let formHtml = await sunGetGbk(session, '/form.aspx?type=2');
+  let identity = parseSunshineIdentityHtml(formHtml);
+  if (!identity) {
+    await ensureSunshineSession(session, true);
+    formHtml = await sunGetGbk(session, '/form.aspx?type=2');
+    identity = parseSunshineIdentityHtml(formHtml);
+  }
+  if (!identity) {
+    throw new SessionExpiredError('阳光服务登录已失效，请重新登录后重试');
+  }
+
+  const raw = await sunPostGbk(
+    session,
+    '/AJAX/index.ashx?AFlag=MySuggestion',
+    { cardcode: identity.cardCode },
+    false,
+    '/mysuggest.aspx',
+  );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  const rows = (parsed as Record<string, unknown>).rows;
+  if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== 'object')) {
+    throw new UpstreamChangedError('阳光服务返回的数据格式异常');
+  }
+  return rows.map((row) => parseSunshineTicketDetailJson(row as Record<string, unknown>));
 }
 
 export async function fetchSunshineDetail(session: SessionContext, id: string) {

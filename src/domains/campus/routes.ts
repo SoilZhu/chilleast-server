@@ -14,6 +14,7 @@ import {
   fetchElectricityRooms,
   preorderElectricity,
 } from './gateway';
+import { fetchHotWaterRecords, startHotWater, stopHotWater } from './hot-water';
 
 export const campusRoutes = new Hono<{ Bindings: Env }>();
 campusRoutes.use('*', requireSession);
@@ -126,3 +127,22 @@ electricityRoutes.post('/preorder', async (c) => {
     }),
   );
 });
+
+export const hotWaterRoutes = new Hono<{ Bindings: Env }>();
+hotWaterRoutes.use('*', requireSession);
+
+hotWaterRoutes.post('/start', async (c) => {
+  const body = await c.req.json<{ poscode?: string }>();
+  const poscode = body.poscode?.trim();
+  if (!poscode) throw new BadRequestError('缺少 poscode 参数', 'bad_request');
+  return okJson(c, await startHotWater(c.get('session'), poscode));
+});
+
+hotWaterRoutes.post('/stop', async (c) => {
+  const body = await c.req.json<{ poscode?: string }>();
+  const poscode = body.poscode?.trim();
+  if (!poscode) throw new BadRequestError('缺少 poscode 参数', 'bad_request');
+  return okJson(c, await stopHotWater(c.get('session'), poscode));
+});
+
+hotWaterRoutes.get('/records', async (c) => okJson(c, await fetchHotWaterRecords(c.get('session'))));
