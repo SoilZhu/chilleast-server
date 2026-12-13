@@ -72,8 +72,8 @@ async function ydjwxtPost<T>(
 
 export async function fetchTimetable(
   session: SessionContext,
-  options?: { week?: number; maxWeeks?: number },
-): Promise<{ courses: CourseModel[]; firstWeekMonday: string | null }> {
+  options?: { week?: number; maxWeeks?: number; raw?: boolean },
+): Promise<{ courses: CourseModel[]; firstWeekMonday: string | null; raw?: Record<string, unknown> }> {
   if (options?.week) {
     const map = await ydjwxtPost(
       session,
@@ -83,6 +83,7 @@ export async function fetchTimetable(
     return {
       courses: parseWeekJson(map),
       firstWeekMonday: extractFirstWeekMonday(map),
+      ...(options.raw ? { raw: map } : {}),
     };
   }
 
@@ -215,10 +216,27 @@ export async function fetchExams(session: SessionContext): Promise<Array<Record<
         const detail = detailRes.statusCode === 200 ? parseExamDetailHtml(detailRes.body) : null;
         return {
           ...item,
+          detailUrl: item.dataUrl,
+          startTime: detail?.startTime ?? null,
+          endTime: detail?.endTime ?? null,
+          allTimes: detail?.allTimes ?? [],
+          rawTimeStrs: detail?.rawTimeStrs ?? [],
+          studentName: detail?.studentName ?? null,
+          studentId: detail?.studentId ?? null,
           detail,
         };
       } catch {
-        return { ...item, detail: null };
+        return {
+          ...item,
+          detailUrl: item.dataUrl,
+          startTime: null,
+          endTime: null,
+          allTimes: [],
+          rawTimeStrs: [],
+          studentName: null,
+          studentId: null,
+          detail: null,
+        };
       }
     }),
   );

@@ -91,6 +91,31 @@ export async function fetchLibraryRooms(session: SessionContext, day: string): P
   return data.seatRoomList ?? data;
 }
 
+export async function checkLibraryReserveWindow(
+  session: SessionContext,
+  roomId: number,
+  day: string,
+): Promise<unknown> {
+  await ensureSeatSession(session);
+  const u = new URL(`${OFFICE_BASE}/data/apps/seat/room/reserve-window/check`);
+  u.searchParams.set('roomId', String(roomId));
+  u.searchParams.set('day', day);
+  u.searchParams.set('deptIdEnc', DEPT_ID_ENC);
+  u.searchParams.set('fidEnc', DEPT_ID_ENC);
+  const res = await session.http.get(u.toString(), {
+    headers: {
+      'User-Agent': MOBILE_UA,
+      Referer: `${OFFICE_BASE}/front/third/apps/seat/list?deptIdEnc=${DEPT_ID_ENC}`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  });
+  if (res.statusCode !== 200) {
+    throw new NetworkFailureError(`检查预约窗口失败: HTTP ${res.statusCode}`);
+  }
+  const map = parseLibraryResponseMap(res.body, '检查预约窗口失败');
+  return map.data ?? {};
+}
+
 export async function fetchLibrarySeatGrid(session: SessionContext, roomId: number): Promise<unknown> {
   const map = await officeGetJson(
     session,
