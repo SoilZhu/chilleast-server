@@ -1,0 +1,8 @@
+# Protect CI, agent rules, worker config, and dependencies.
+/.github/ @SoilZhu
+/AGENTS.md @SoilZhu
+/package.json @SoilZhu
+/package-lock.json @SoilZhu
+/wrangler.* @SoilZhu
+/biome.json @SoilZhu
+/tsconfig.json @SoilZhu
