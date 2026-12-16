@@ -10,6 +10,7 @@ import { cloudiskRoutes } from './domains/cloudisk/routes';
 import { libraryRoutes } from './domains/library/routes';
 import { repairRoutes, sunshineRoutes } from './domains/services/routes';
 import { noticeRoutes, studyRoutes } from './domains/study/routes';
+import { weatherRoutes } from './domains/weather/routes';
 import { xgxtRoutes } from './domains/xgxt/routes';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -70,5 +71,6 @@ app.route('/api/repair', repairRoutes);
 app.route('/api/campus', campusRoutes);
 app.route('/api/xgxt', xgxtRoutes);
 app.route('/api/ai', aiRoutes);
+app.route('/api/weather', weatherRoutes);
 
 export default app;

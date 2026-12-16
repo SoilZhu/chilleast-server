@@ -17,6 +17,7 @@
 | **校务服务** | `src/domains/services/` | 阳光服务（GBK 表单与信件查询）与后勤报修（JSON-RPC + Stamp 签名）（`/api/campus/sunshine/*`、`/api/campus/repair/*`） |
 | **学工系统** | `src/domains/xgxt/` | 请假申请/撤销/时长计算与问卷调查（`/api/xgxt/*`） |
 | **云盘与同步** | `src/domains/cloudisk/` | 超星云盘文件读写与双轨云备份仲裁（`/api/study/cloudisk/*`、`/api/cloudisk/*`） |
+| **天气** | `src/domains/weather/` | 官方中国天气网区级数据优先、CMA 兜底，输出统一的当前天气/预报/预警（`/api/weather`，公开无需登录） |
 
 ---
 
