@@ -77,3 +77,9 @@ academicRoutes.get('/classrooms', async (c) => {
   });
   return okJson(c, rooms);
 });
+
+academicRoutes.get('/profile', async (c) => {
+  const session = c.get('session');
+  const profile = await fetchStudentProfile(session);
+  return okJson(c, profile);
+});

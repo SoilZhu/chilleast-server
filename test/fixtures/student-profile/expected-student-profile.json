@@ -1,0 +1,11 @@
+{
+  "studentId": "202400000001",
+  "name": "张三",
+  "gender": "男",
+  "dateBirth": "2006-01-01",
+  "className": "计算机科学与技术2401班",
+  "majorName": "计算机科学与技术",
+  "academy": "信息与智能科学技术学院",
+  "trainingLevel": "本科",
+  "inGrade": "2024"
+}

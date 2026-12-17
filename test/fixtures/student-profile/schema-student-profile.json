@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chilleast.dev/schemas/student-profile.json",
+  "title": "student-profile payload",
+  "description": "Derived from test/fixtures/student-profile/expected-student-profile.json.",
+  "type": "object",
+  "properties": {
+    "academy": {
+      "type": "string"
+    },
+    "className": {
+      "type": "string"
+    },
+    "dateBirth": {
+      "type": "string"
+    },
+    "gender": {
+      "type": "string"
+    },
+    "inGrade": {
+      "type": "string"
+    },
+    "majorName": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "studentId": {
+      "type": "string"
+    },
+    "trainingLevel": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "academy",
+    "className",
+    "dateBirth",
+    "gender",
+    "inGrade",
+    "majorName",
+    "name",
+    "studentId",
+    "trainingLevel"
+  ],
+  "additionalProperties": false
+}
