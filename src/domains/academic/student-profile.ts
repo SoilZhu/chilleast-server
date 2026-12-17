@@ -1,7 +1,19 @@
 import { CampusEndpoints } from '../../core/endpoints';
 import { CampusError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
-import { getYdjwxtToken, isYdjwxtAuthError, ydjwxtHeaders } from '../auth/cims';
+import { getYdjwxtToken } from '../auth/gateway';
+import { isYdjwxtAuthError } from './parser';
+
+function ydjwxtHeaders(token: string): Record<string, string> {
+  return {
+    token,
+    'User-Agent': CampusEndpoints.chaoxingUserAgent,
+    Referer: 'https://ydjwxt.hunau.edu.cn/hnnydx/',
+    Accept: 'application/json, text/plain, */*',
+    Origin: 'https://ydjwxt.hunau.edu.cn',
+    'Content-Type': 'application/json',
+  };
+}
 
 export interface StudentProfileModel {
   studentId: string;
@@ -23,9 +35,9 @@ async function _fetchStudentProfileInternal(
   session: SessionContext,
   isRetry: boolean,
 ): Promise<StudentProfileModel> {
-  const token = await getYdjwxtToken(session);
+  const token = await getYdjwxtToken(session, isRetry);
   const url = `${CampusEndpoints.ydjwxtBaseUrl}/njwhd/student/my`;
-  const res = await session.http.post(url, {
+  const res = await session.http.postJson(url, '', {
     headers: ydjwxtHeaders(token),
   });
 

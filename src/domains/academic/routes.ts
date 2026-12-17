@@ -7,6 +7,7 @@ import {
   fetchExams,
   fetchScores,
   fetchSemesters,
+  fetchStudentProfile,
   fetchTimetable,
   queryClassrooms,
 } from './gateway';
