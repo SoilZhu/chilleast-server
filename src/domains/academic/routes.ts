@@ -7,6 +7,7 @@ import {
   fetchExams,
   fetchScores,
   fetchSemesters,
+  fetchStudentProfile,
   fetchTimetable,
   queryClassrooms,
 } from './gateway';
@@ -76,4 +77,10 @@ academicRoutes.get('/classrooms', async (c) => {
     roomTypeCode: c.req.query('roomTypeCode') ?? '',
   });
   return okJson(c, rooms);
+});
+
+academicRoutes.get('/profile', async (c) => {
+  const session = c.get('session');
+  const profile = await fetchStudentProfile(session);
+  return okJson(c, profile);
 });
