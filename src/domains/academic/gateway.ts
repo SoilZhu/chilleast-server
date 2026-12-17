@@ -242,3 +242,6 @@ export async function fetchExams(session: SessionContext): Promise<Array<Record<
   );
   return resolved;
 }
+
+export { fetchStudentProfile, StudentProfileModel };
+import { fetchStudentProfile, StudentProfileModel } from './student-profile';
