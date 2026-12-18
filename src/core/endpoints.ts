@@ -6,6 +6,9 @@ export const CampusEndpoints = {
   ssoUserInfoUrl: 'https://sso.hunau.edu.cn/portal/user/fetchCurrentUserInfo',
   ssoPortalCasLoginUrl: 'https://sso.hunau.edu.cn/portal/auth/casLogin',
 
+  webvpnBaseUrl: 'https://webvpn.hunau.edu.cn',
+  webvpnLoginUrl: 'https://webvpn.hunau.edu.cn/login?cas_login=true',
+
   portalBaseUrl: 'https://portal.hunau.edu.cn',
   portalLoginUrl: 'https://portal.hunau.edu.cn/login',
   portalIndexUrl: 'https://portal.hunau.edu.cn/index',
@@ -33,6 +36,22 @@ export const CampusEndpoints = {
   finServBaseUrl: 'https://fin-serv.hunau.edu.cn',
   sunBaseUrl: 'https://sun.hunau.edu.cn',
   dormitoryBaseUrl: 'https://gy.hunau.edu.cn',
+
+  // Ehall (One-Stop Service Hall)
+  ehallBaseUrl: 'https://ehall.hunau.edu.cn',
+  ehallRpcUrl: 'https://ehall.hunau.edu.cn/mobile/rpc',
+  ehallOAuthUrl:
+    'https://auth.chaoxing.com/connect/oauth2/authorize?appid=b90d1387d9ea42e7bba56450e6eb7087&redirect_uri=https%3A%2F%2Fehall.hunau.edu.cn%2Fmobile%2Findex.html%3Fuseragent%3Dchaoxing%26appId%3Db90d1387d9ea42e7bba56450e6eb7087%26appKey%3DI7JYq0kU87gKgF2b%26uid%3D22073114%26fidEnc%3Da915b52ee0aa18ad%26mappId%3D4311705%26formid%3D&response_type=code&scope=snsapi_base&state=128516',
+
+  // Campus DeepSeek (Dify Web App; direct URL with auto WebVPN fallback)
+  deepseekBaseUrl: 'https://deepseek.hunau.edu.cn',
+  deepseekAppCode: '8y4GujZpuEo3A2bX',
+
+  // Qiangzhi PC Academic System (JWXT)
+  jwxtBaseUrl: 'http://jwxt.hunau.edu.cn',
+  jwxtJsxsdBaseUrl: 'http://jwxt.hunau.edu.cn/jsxsd',
+  jwxtSsoUrl: 'http://jwxt.hunau.edu.cn/jsxsd/sso.jsp',
+  jwxtMainUrl: 'http://jwxt.hunau.edu.cn/jsxsd/framework/xsMainV.jsp',
 
   defaultUpgradeInsecureHosts: [
     'portal.hunau.edu.cn',
