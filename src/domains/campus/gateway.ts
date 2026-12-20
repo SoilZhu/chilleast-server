@@ -97,6 +97,7 @@ async function dkywPost(
   options?: {
     includeOpenIdInPayload?: boolean;
     refererPath?: string;
+    idempotent?: boolean;
   },
 ): Promise<Record<string, unknown>> {
   const openid = await ensureFinServOpenId(session, isRetry);
@@ -113,6 +114,7 @@ async function dkywPost(
     url,
     { datajson: encrypted },
     {
+      idempotent: options?.idempotent ?? false,
       headers: {
         'User-Agent': CampusEndpoints.chaoxingUserAgent,
         'X-Requested-With': 'XMLHttpRequest',
@@ -280,6 +282,7 @@ export async function fetchCampusCardRecords(
     {
       includeOpenIdInPayload: true,
       refererPath: '/selftrade/openQueryCardSelfTrade?openid={openid}&displayflag=1&id=4',
+      idempotent: true,
     },
   );
   if (res.success === true) {

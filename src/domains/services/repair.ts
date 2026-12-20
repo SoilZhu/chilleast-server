@@ -1,4 +1,4 @@
-import { base64ToBytes, md5Hex } from '../../core/crypto';
+import { base64ToBytes, computeRelaxStamp, md5Hex } from '../../core/crypto';
 import { CampusEndpoints } from '../../core/endpoints';
 import { CampusError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
@@ -136,6 +136,149 @@ export function computeRepairStamp(body: string, nowMs = Date.now()): string {
   return `${sig}${hexTs}`;
 }
 
+export interface RepairChoice {
+  id: string;
+  label: string;
+  raw?: Record<string, unknown>;
+}
+
+const REFERENCE_PAGE_SIZE = 100;
+const LOOKUP_PAGE_SIZE = 50;
+
+function resolveTotalPage(result: unknown, pageSize: number, currentCount: number): number {
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    const map = result as Record<string, unknown>;
+    const explicit = Number(map.totalPage ?? map.totalPages ?? map.pages ?? 0);
+    if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
+    const total = Number(map.total ?? map.totalCount ?? map.count ?? 0);
+    if (Number.isFinite(total) && total > 0 && pageSize > 0) {
+      return Math.ceil(total / pageSize);
+    }
+  }
+  return currentCount >= pageSize ? 2 : 1;
+}
+
+function parseRepairChoices(result: unknown): RepairChoice[] {
+  const rawList = Array.isArray(result)
+    ? result
+    : result && typeof result === 'object'
+      ? ((result as Record<string, unknown>).data ??
+          (result as Record<string, unknown>).list ??
+          (result as Record<string, unknown>).records ??
+          [])
+      : [];
+  if (!Array.isArray(rawList)) return [];
+  const choices: RepairChoice[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = String(obj.id ?? obj.value ?? obj.key ?? obj.code ?? '').trim();
+    const label = String(
+      obj.display_name ?? obj.displayName ?? obj.name ?? obj.label ?? obj.text ?? id,
+    ).trim();
+    if (!id && !label) continue;
+    choices.push({ id: id || label, label: label || id, raw: obj });
+  }
+  return choices;
+}
+
+async function fetchAllPagedChoices(
+  fetchPage: (pageIndex: number) => Promise<unknown>,
+  pageSize: number,
+): Promise<RepairChoice[]> {
+  const firstResult = await fetchPage(1);
+  const merged: RepairChoice[] = [];
+  const seenIds = new Set<string>();
+  const addChoices = (items: RepairChoice[]) => {
+    for (const c of items) {
+      if (!seenIds.has(c.id)) {
+        seenIds.add(c.id);
+        merged.push(c);
+      }
+    }
+  };
+  const firstChoices = parseRepairChoices(firstResult);
+  addChoices(firstChoices);
+  const totalPage = resolveTotalPage(firstResult, pageSize, firstChoices.length);
+  for (let page = 2; page <= totalPage; page++) {
+    const pageResult = await fetchPage(page);
+    const pageChoices = parseRepairChoices(pageResult);
+    if (pageChoices.length === 0) break;
+    addChoices(pageChoices);
+  }
+  return merged;
+}
+
+export async function fetchRepairReferences(
+  session: SessionContext,
+  type: string,
+  query = '',
+): Promise<RepairChoice[]> {
+  try {
+    return await fetchAllPagedChoices(
+      async (pageIndex) => {
+        const res = await repairRpc(session, '/v2/cmdb/ci/page', [
+          type,
+          {
+            pageSize: REFERENCE_PAGE_SIZE,
+            pageIndex,
+            orders: [
+              { name: 'display_name', type: 'asc' },
+              { name: 'id', type: 'asc' },
+            ],
+            filter: { query },
+          },
+        ]);
+        return res.result;
+      },
+      REFERENCE_PAGE_SIZE,
+    );
+  } catch {
+    try {
+      const res = await repairRpc(session, '/v2/cmdb/ci/list', [
+        type,
+        {
+          attributes: ['id', 'display_name', 'name'],
+          orders: [{ name: 'display_name', type: 'asc' }],
+          filter: {},
+        },
+      ]);
+      return parseRepairChoices(res.result);
+    } catch {
+      return [];
+    }
+  }
+}
+
+export async function fetchRepairLookups(
+  session: SessionContext,
+  type: string,
+  parentId?: string,
+): Promise<RepairChoice[]> {
+  const andList: Record<string, unknown>[] = [{ name: 'type', operator: '=', value: type }];
+  if (parentId) {
+    andList.push({ name: 'parent_id', operator: '=', value: parentId });
+  }
+  try {
+    return await fetchAllPagedChoices(
+      async (pageIndex) => {
+        const res = await repairRpc(session, '/v2/cmdb/meta/lookup/page', [
+          {
+            orders: [{ name: 'index', type: 'asc' }],
+            filter: { attribute: { and: andList }, query: '' },
+            pageSize: LOOKUP_PAGE_SIZE,
+            pageIndex,
+          },
+        ]);
+        return res.result;
+      },
+      LOOKUP_PAGE_SIZE,
+    );
+  } catch {
+    return [];
+  }
+}
+
 async function ensureRepairSession(session: SessionContext, force = false): Promise<void> {
   if (!force && session.cookieJar.getCookieValue('JSESSIONID', 'bxpt.hunau.edu.cn')) return;
   await exchangeCasTicket(session.http, {
@@ -151,9 +294,10 @@ async function repairRpc(
   isRetry = false,
 ): Promise<Record<string, unknown>> {
   await ensureRepairSession(session, isRetry);
-  const payload = JSON.stringify({ jsonrpc: '2.0', method, id: '1', params: params ?? null });
+  const payloadObj = { jsonrpc: '2.0', method, id: '1', params: params ?? null };
+  const payload = JSON.stringify(payloadObj);
   const now = Date.now();
-  const stamp = computeRepairStamp(payload, now);
+  const stamp = computeRelaxStamp(payloadObj, now);
 
   const res = await session.http.request(
     'POST',

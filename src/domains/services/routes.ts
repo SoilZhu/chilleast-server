@@ -18,7 +18,9 @@ import {
   fetchRepairCatalogs,
   fetchRepairDetail,
   fetchRepairImage,
+  fetchRepairLookups,
   fetchRepairOrders,
+  fetchRepairReferences,
   submitRepairOrder,
   uploadRepairAttachment,
 } from './repair';
@@ -55,6 +57,18 @@ export const repairRoutes = new Hono<{ Bindings: Env }>();
 repairRoutes.use('*', requireSession);
 
 repairRoutes.get('/catalogs', async (c) => okJson(c, await fetchRepairCatalogs(c.get('session'))));
+repairRoutes.get('/references', async (c) => {
+  const type = c.req.query('type')?.trim();
+  if (!type) throw new BadRequestError('缺少 type 参数', 'bad_request');
+  const query = c.req.query('query') ?? '';
+  return okJson(c, await fetchRepairReferences(c.get('session'), type, query));
+});
+repairRoutes.get('/lookups', async (c) => {
+  const type = c.req.query('type')?.trim();
+  if (!type) throw new BadRequestError('缺少 type 参数', 'bad_request');
+  const parentId = c.req.query('parentId')?.trim() || undefined;
+  return okJson(c, await fetchRepairLookups(c.get('session'), type, parentId));
+});
 repairRoutes.get('/orders', async (c) => {
   const ongoing = c.req.query('ongoing') !== 'false';
   const isDraft = c.req.query('isDraft') === 'true';

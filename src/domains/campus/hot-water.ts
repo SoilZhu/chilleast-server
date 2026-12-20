@@ -169,6 +169,7 @@ async function finServPostForm(
   path: string,
   payload: Record<string, string>,
   isRetry = false,
+  idempotent = false,
 ): Promise<unknown> {
   const openid = await ensureFinServOpenId(session, isRetry);
   const url = `${FIN_SERV_BASE}${path}`;
@@ -176,6 +177,7 @@ async function finServPostForm(
     url,
     { openid, ...payload },
     {
+      idempotent,
       headers: {
         'User-Agent': CampusEndpoints.chaoxingUserAgent,
         Accept: 'application/json, text/javascript, */*; q=0.01',
@@ -230,6 +232,6 @@ export async function stopHotWater(
 export async function fetchHotWaterRecords(
   session: SessionContext,
 ): Promise<HotWaterRecord[]> {
-  const data = await finServPostForm(session, RECORDS_PATH, {});
+  const data = await finServPostForm(session, RECORDS_PATH, {}, false, true);
   return parseHotWaterRecordsResponse(data);
 }
