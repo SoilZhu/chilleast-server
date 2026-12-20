@@ -55,6 +55,12 @@ academicRoutes.get('/exams', async (c) => {
   return okJson(c, exams);
 });
 
+academicRoutes.get('/student-profile', async (c) => {
+  const session = c.get('session');
+  const profile = await fetchStudentProfile(session);
+  return okJson(c, profile);
+});
+
 academicRoutes.get('/classrooms', async (c) => {
   const session = c.get('session');
   const optionsFlag = c.req.query('options') === 'true';

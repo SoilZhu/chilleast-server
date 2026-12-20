@@ -2,10 +2,14 @@ import { CampusEndpoints } from '../../core/endpoints';
 import { NetworkFailureError, SessionExpiredError } from '../../core/errors';
 import type { CampusHttpResponse } from '../../core/http';
 import type { SessionContext } from '../../core/session';
-import { ensureWebVpnSession, requestWithWebVpn } from '../../core/webvpn';
+import { WebVpnUrlCodec } from '../../core/webvpn';
+import { acquireWebVpnTicket, exchangeCasTicket } from '../auth/gateway';
 import {
   DEFAULT_JWXT_KBJCMS_ID,
   JWXT_MATRIX_PAGE_PATHS,
+  type JwxtGradeFilter,
+  type JwxtGradeQueryOptions,
+  type JwxtGradeResult,
   type JwxtMatrixQueryType,
   type JwxtOption,
   type JwxtQueryOptions,
@@ -13,86 +17,36 @@ import {
   type JwxtTimetableCellEntry,
   type JwxtTrainingPlanCourse,
   type JwxtTrainingProgram,
-  parseAjaxOptions,
-  parseMatrixTimetable,
-  parsePersonalTimetable,
-  parseQueryOptions,
-  parseScheduleAdjustments,
-  parseSectionCount,
-  parseTrainingPlanExecution,
-  parseTrainingProgram,
+  parseJwxtAjaxOptions,
+  parseJwxtGradeQueryOptions,
+  parseJwxtGrades,
+  parseJwxtMatrixTimetable,
+  parseJwxtPersonalTimetable,
+  parseJwxtQueryOptions,
+  parseJwxtScheduleAdjustments,
+  parseJwxtSectionCount,
+  parseJwxtTrainingPlanExecution,
+  parseJwxtTrainingProgram,
 } from './parser';
 
 const JWXT_BASE = CampusEndpoints.jwxtJsxsdBaseUrl;
+const webvpn = new WebVpnUrlCodec();
 
-export interface JwxtClassTimetableFilter {
-  semester: string;
-  kbjcmsId?: string;
-  departmentId?: string;
-  grade?: string;
-  majorId?: string;
-  classId?: string;
-  className?: string;
-  weekStart?: string;
-  weekEnd?: string;
-  weekdayStart?: string;
-  weekdayEnd?: string;
-  sectionStart?: string;
-  sectionEnd?: string;
-}
-
-export interface JwxtTeacherTimetableFilter {
-  semester: string;
-  kbjcmsId?: string;
-  departmentId?: string;
-  titleCode?: string;
-  teacherId?: string;
-  teacherName?: string;
-  weekStart?: string;
-  weekEnd?: string;
-  weekdayStart?: string;
-  weekdayEnd?: string;
-  sectionStart?: string;
-  sectionEnd?: string;
-}
-
-export interface JwxtClassroomTimetableFilter {
-  semester: string;
-  kbjcmsId?: string;
-  departmentId?: string;
-  campusId?: string;
-  buildingId?: string;
-  roomId?: string;
-  roomName?: string;
-  weekStart?: string;
-  weekEnd?: string;
-  weekdayStart?: string;
-  weekdayEnd?: string;
-  sectionStart?: string;
-  sectionEnd?: string;
-}
-
-export interface JwxtCourseTimetableFilter {
-  semester: string;
-  kbjcmsId?: string;
-  departmentId?: string;
-  offeringDepartmentId?: string;
-  courseAttribute?: string;
-  courseId?: string;
-  courseName?: string;
-  weekStart?: string;
-  weekEnd?: string;
-  weekdayStart?: string;
-  weekdayEnd?: string;
-  sectionStart?: string;
-  sectionEnd?: string;
+function toWebVpnUrl(url: string | URL): URL {
+  const parsed = typeof url === 'string' ? new URL(url) : url;
+  return webvpn.encode(parsed);
 }
 
 function isExpiredResponse(res: CampusHttpResponse): boolean {
   if (res.statusCode === 401 || res.statusCode === 302) {
     const loc = res.headers.get('location') ?? '';
-    if (loc.includes('cas/login') || loc.includes('sso.jsp')) {
-      return true;
+    if (loc.includes('cas/login') || loc.includes('sso.jsp')) return true;
+    try {
+      if (loc && webvpn.isWebVpnLoginUri(new URL(loc, CampusEndpoints.webvpnBaseUrl))) {
+        return true;
+      }
+    } catch {
+      // ignore invalid URL
     }
   }
   return res.body.includes('cas/login') || res.body.includes('请先登录');
@@ -100,10 +54,7 @@ function isExpiredResponse(res: CampusHttpResponse): boolean {
 
 function requireBody(res: CampusHttpResponse, endpoint: string): string {
   if (res.statusCode < 200 || res.statusCode >= 300) {
-    throw new NetworkFailureError(
-      `教务系统请求失败（HTTP ${res.statusCode}）`,
-      `jwxt_http_${res.statusCode}`,
-    );
+    throw new NetworkFailureError(`教务系统请求失败（HTTP ${res.statusCode}）`, `jwxt_http_${res.statusCode}`);
   }
   if (!res.body) {
     throw new NetworkFailureError(`教务系统返回空响应（${endpoint}）`, 'jwxt_empty_body');
@@ -111,46 +62,70 @@ function requireBody(res: CampusHttpResponse, endpoint: string): string {
   return res.body;
 }
 
-async function ensureJwxtSession(session: SessionContext, force = false): Promise<void> {
-  await ensureWebVpnSession(session.http, force);
-  if (!force && session.cookieJar.getCookieValue('JSESSIONID', 'jwxt.hunau.edu.cn')) {
+async function ensureJwxtSession(
+  session: SessionContext,
+  force = false,
+  useWebVpn = false,
+): Promise<void> {
+  const host = useWebVpn ? webvpn.vpnHost : new URL(JWXT_BASE).hostname;
+  if (useWebVpn) {
+    if (force || !session.cookieJar.getCookieValue('wengine_vpn_ticketwebvpn_hunau_edu_cn', host)) {
+      await acquireWebVpnTicket(session.http);
+    }
     return;
   }
-  await requestWithWebVpn(session, 'GET', CampusEndpoints.jwxtSsoUrl, {
-    followRedirects: true,
-    maxRedirects: 10,
+  if (!force && session.cookieJar.getCookieValue('JSESSIONID', host)) return;
+  await exchangeCasTicket(session.http, {
+    serviceUri: `${JWXT_BASE}/sso.jsp`,
+    expectedHost: host,
   });
 }
 
-async function executeWithSession(
+async function jwxtRequest(
   session: SessionContext,
-  send: () => Promise<CampusHttpResponse>,
+  send: (useWebVpn: boolean) => Promise<CampusHttpResponse>,
 ): Promise<CampusHttpResponse> {
-  await ensureJwxtSession(session, false);
-  let res = await send();
-  if (isExpiredResponse(res)) {
-    await ensureJwxtSession(session, true);
-    res = await send();
+  try {
+    await ensureJwxtSession(session, false, false);
+    let res = await send(false);
     if (isExpiredResponse(res)) {
-      throw new SessionExpiredError('教务系统会话已过期，请重新登录');
+      await ensureJwxtSession(session, true, false);
+      res = await send(false);
+      if (isExpiredResponse(res)) {
+        throw new SessionExpiredError('教务系统会话已过期，请重新登录');
+      }
     }
+    return res;
+  } catch (err) {
+    if (err instanceof NetworkFailureError) {
+      await ensureJwxtSession(session, false, true);
+      let res = await send(true);
+      if (isExpiredResponse(res)) {
+        await ensureJwxtSession(session, true, true);
+        res = await send(true);
+        if (isExpiredResponse(res)) {
+          throw new SessionExpiredError('教务系统会话已过期，请重新登录');
+        }
+      }
+      return res;
+    }
+    throw err;
   }
-  return res;
 }
 
 async function jwxtGet(
   session: SessionContext,
   path: string,
-  queryParameters?: Record<string, string>,
+  query?: Record<string, string>,
 ): Promise<CampusHttpResponse> {
   const url = new URL(`${JWXT_BASE}${path}`);
-  if (queryParameters) {
-    for (const [k, v] of Object.entries(queryParameters)) {
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
       url.searchParams.set(k, v);
     }
   }
-  return executeWithSession(session, () =>
-    requestWithWebVpn(session, 'GET', url, { followRedirects: false }),
+  return jwxtRequest(session, (useWebVpn) =>
+    session.http.get(useWebVpn ? toWebVpnUrl(url) : url, { followRedirects: false, idempotent: true }),
   );
 }
 
@@ -159,148 +134,71 @@ async function jwxtPostForm(
   path: string,
   fields: Record<string, string>,
 ): Promise<CampusHttpResponse> {
-  const url = new URL(`${JWXT_BASE}${path}`);
-  const body = Object.entries(fields)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&');
-  return executeWithSession(session, () =>
-    requestWithWebVpn(session, 'POST', url, {
+  const url = `${JWXT_BASE}${path}`;
+  return jwxtRequest(session, (useWebVpn) =>
+    session.http.postForm(useWebVpn ? toWebVpnUrl(url) : url, fields, {
       followRedirects: false,
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body,
+      idempotent: true,
     }),
   );
 }
 
-export async function fetchPersonalTimetableOptions(
+export async function fetchJwxtPersonalTimetableOptions(
   session: SessionContext,
 ): Promise<JwxtQueryOptions> {
   const res = await jwxtGet(session, '/xskb/xskb_list.do');
-  return parseQueryOptions(requireBody(res, '/xskb/xskb_list.do'));
+  return parseJwxtQueryOptions(requireBody(res, '/xskb/xskb_list.do'));
 }
 
-export async function fetchMatrixFilterOptions(
+export async function fetchJwxtMatrixFilterOptions(
   session: SessionContext,
   type: JwxtMatrixQueryType,
 ): Promise<JwxtQueryOptions> {
-  const pagePath = JWXT_MATRIX_PAGE_PATHS[type];
-  const res = await jwxtGet(session, pagePath);
-  return parseQueryOptions(requireBody(res, pagePath));
+  const path = JWXT_MATRIX_PAGE_PATHS[type];
+  const res = await jwxtGet(session, path);
+  return parseJwxtQueryOptions(requireBody(res, path));
 }
 
-export async function fetchAdjustmentOptions(
+export async function fetchJwxtAdjustmentOptions(
   session: SessionContext,
 ): Promise<JwxtQueryOptions> {
   const res = await jwxtGet(session, '/xskb/xskb_ttkmx.do');
-  return parseQueryOptions(requireBody(res, '/xskb/xskb_ttkmx.do'));
+  return parseJwxtQueryOptions(requireBody(res, '/xskb/xskb_ttkmx.do'));
 }
 
-export async function fetchPersonalTimetable(
+export async function fetchJwxtPersonalTimetable(
   session: SessionContext,
-  params?: { semester?: string; week?: string; kbjcmsId?: string },
+  opts?: { semester?: string; week?: string; kbjcmsId?: string },
 ): Promise<JwxtTimetableCellEntry[]> {
   const fields: Record<string, string> = {};
-  if (params?.semester !== undefined) fields.xnxq01id = params.semester;
-  if (params?.week !== undefined) fields.zc = params.week;
-  if (params?.kbjcmsId !== undefined) fields.kbjcmsid = params.kbjcmsId;
+  if (opts?.semester) fields.xnxq01id = opts.semester;
+  if (opts?.week) fields.zc = opts.week;
+  if (opts?.kbjcmsId) fields.kbjcmsid = opts.kbjcmsId;
 
-  const hasParams = Object.keys(fields).length > 0;
-  const res = hasParams
-    ? await jwxtPostForm(session, '/xskb/xskb_list.do', fields)
-    : await jwxtGet(session, '/xskb/xskb_list.do');
-  return parsePersonalTimetable(requireBody(res, '/xskb/xskb_list.do'));
+  const res =
+    Object.keys(fields).length > 0
+      ? await jwxtPostForm(session, '/xskb/xskb_list.do', fields)
+      : await jwxtGet(session, '/xskb/xskb_list.do');
+  return parseJwxtPersonalTimetable(requireBody(res, '/xskb/xskb_list.do'));
 }
 
-export async function fetchClassTimetable(
+export async function fetchJwxtMatrixTimetable(
   session: SessionContext,
-  filter: JwxtClassTimetableFilter,
+  type: JwxtMatrixQueryType,
+  fields: Record<string, string>,
 ): Promise<JwxtTimetableCellEntry[]> {
-  const res = await jwxtPostForm(session, '/kbcx/kbxx_xzb_ifr', {
-    xnxqh: filter.semester,
-    kbjcmsid: filter.kbjcmsId ?? DEFAULT_JWXT_KBJCMS_ID,
-    skyx: filter.departmentId ?? '',
-    sknj: filter.grade ?? '',
-    skzy: filter.majorId ?? '',
-    skbjid: filter.classId ?? '',
-    skbj: filter.className ?? '',
-    zc1: filter.weekStart ?? '',
-    zc2: filter.weekEnd ?? '',
-    skxq1: filter.weekdayStart ?? '',
-    skxq2: filter.weekdayEnd ?? '',
-    jc1: filter.sectionStart ?? '',
-    jc2: filter.sectionEnd ?? '',
-  });
-  return parseMatrixTimetable(requireBody(res, '/kbcx/kbxx_xzb_ifr'));
+  const pathMap: Record<JwxtMatrixQueryType, string> = {
+    class: '/kbcx/kbxx_xzb_ifr',
+    teacher: '/kbcx/kbxx_teacher_ifr',
+    classroom: '/kbcx/kbxx_classroom_ifr',
+    course: '/kbcx/kbxx_kc_ifr',
+  };
+  const path = pathMap[type];
+  const res = await jwxtPostForm(session, path, fields);
+  return parseJwxtMatrixTimetable(requireBody(res, path));
 }
 
-export async function fetchTeacherTimetable(
-  session: SessionContext,
-  filter: JwxtTeacherTimetableFilter,
-): Promise<JwxtTimetableCellEntry[]> {
-  const res = await jwxtPostForm(session, '/kbcx/kbxx_teacher_ifr', {
-    xnxqh: filter.semester,
-    kbjcmsid: filter.kbjcmsId ?? DEFAULT_JWXT_KBJCMS_ID,
-    skyx: filter.departmentId ?? '',
-    jszc: filter.titleCode ?? '',
-    skjsid: filter.teacherId ?? '',
-    skjs: filter.teacherName ?? '',
-    zc1: filter.weekStart ?? '',
-    zc2: filter.weekEnd ?? '',
-    skxq1: filter.weekdayStart ?? '',
-    skxq2: filter.weekdayEnd ?? '',
-    jc1: filter.sectionStart ?? '',
-    jc2: filter.sectionEnd ?? '',
-  });
-  return parseMatrixTimetable(requireBody(res, '/kbcx/kbxx_teacher_ifr'));
-}
-
-export async function fetchClassroomTimetable(
-  session: SessionContext,
-  filter: JwxtClassroomTimetableFilter,
-): Promise<JwxtTimetableCellEntry[]> {
-  const res = await jwxtPostForm(session, '/kbcx/kbxx_classroom_ifr', {
-    xnxqh: filter.semester,
-    kbjcmsid: filter.kbjcmsId ?? DEFAULT_JWXT_KBJCMS_ID,
-    skyx: filter.departmentId ?? '',
-    xqid: filter.campusId ?? '',
-    jzwid: filter.buildingId ?? '',
-    skjsid: filter.roomId ?? '',
-    skjs: filter.roomName ?? '',
-    zc1: filter.weekStart ?? '',
-    zc2: filter.weekEnd ?? '',
-    skxq1: filter.weekdayStart ?? '',
-    skxq2: filter.weekdayEnd ?? '',
-    jc1: filter.sectionStart ?? '',
-    jc2: filter.sectionEnd ?? '',
-  });
-  return parseMatrixTimetable(requireBody(res, '/kbcx/kbxx_classroom_ifr'));
-}
-
-export async function fetchCourseTimetable(
-  session: SessionContext,
-  filter: JwxtCourseTimetableFilter,
-): Promise<JwxtTimetableCellEntry[]> {
-  const res = await jwxtPostForm(session, '/kbcx/kbxx_kc_ifr', {
-    xnxqh: filter.semester,
-    kbjcmsid: filter.kbjcmsId ?? DEFAULT_JWXT_KBJCMS_ID,
-    skyx: filter.departmentId ?? '',
-    kkyx: filter.offeringDepartmentId ?? '',
-    zzdKcSX: filter.courseAttribute ?? '',
-    kcid: filter.courseId ?? '',
-    kcmc: filter.courseName ?? '',
-    zc1: filter.weekStart ?? '',
-    zc2: filter.weekEnd ?? '',
-    skxq1: filter.weekdayStart ?? '',
-    skxq2: filter.weekdayEnd ?? '',
-    jc1: filter.sectionStart ?? '',
-    jc2: filter.sectionEnd ?? '',
-  });
-  return parseMatrixTimetable(requireBody(res, '/kbcx/kbxx_kc_ifr'));
-}
-
-export async function fetchMajors(
+export async function fetchJwxtMajors(
   session: SessionContext,
   departmentId: string,
   grade = '',
@@ -309,20 +207,18 @@ export async function fetchMajors(
     skyx: departmentId,
     sknj: grade,
   });
-  return parseAjaxOptions(requireBody(res, '/kbcx/getZyByAjax'));
+  return parseJwxtAjaxOptions(requireBody(res, '/kbcx/getZyByAjax'));
 }
 
-export async function fetchBuildings(
+export async function fetchJwxtBuildings(
   session: SessionContext,
   campusId: string,
 ): Promise<JwxtOption[]> {
-  const res = await jwxtPostForm(session, '/kbcx/getJxlByAjax', {
-    xqid: campusId,
-  });
-  return parseAjaxOptions(requireBody(res, '/kbcx/getJxlByAjax'));
+  const res = await jwxtPostForm(session, '/kbcx/getJxlByAjax', { xqid: campusId });
+  return parseJwxtAjaxOptions(requireBody(res, '/kbcx/getJxlByAjax'));
 }
 
-export async function fetchSectionCount(
+export async function fetchJwxtSectionCount(
   session: SessionContext,
   semester: string,
   kbjcmsId = DEFAULT_JWXT_KBJCMS_ID,
@@ -331,32 +227,64 @@ export async function fetchSectionCount(
     xnxq: semester,
     kbjcmsid: kbjcmsId,
   });
-  return parseSectionCount(requireBody(res, '/kbxx/initJc'));
+  return parseJwxtSectionCount(requireBody(res, '/kbxx/initJc'));
 }
 
-export async function fetchScheduleAdjustments(
+export async function fetchJwxtScheduleAdjustments(
   session: SessionContext,
   semester: string,
 ): Promise<JwxtScheduleAdjustment[]> {
-  const res = await jwxtPostForm(session, '/xskb/loadTtkMxList', {
-    xnxqid: semester,
-  });
-  return parseScheduleAdjustments(requireBody(res, '/xskb/loadTtkMxList'));
+  const res = await jwxtPostForm(session, '/xskb/loadTtkMxList', { xnxqid: semester });
+  return parseJwxtScheduleAdjustments(requireBody(res, '/xskb/loadTtkMxList'));
 }
 
-export async function fetchTrainingProgram(
+export async function fetchJwxtTrainingProgram(
   session: SessionContext,
 ): Promise<JwxtTrainingProgram> {
   const res = await jwxtGet(session, '/pyfa/topyfamx');
-  return parseTrainingProgram(requireBody(res, '/pyfa/topyfamx'));
+  return parseJwxtTrainingProgram(requireBody(res, '/pyfa/topyfamx'));
 }
 
-export async function fetchTrainingPlanExecution(
+export async function fetchJwxtTrainingPlanExecution(
   session: SessionContext,
   select = '',
 ): Promise<JwxtTrainingPlanCourse[]> {
   const res = select
     ? await jwxtPostForm(session, '/pyfa/pyfa_query', { select })
     : await jwxtGet(session, '/pyfa/pyfa_query');
-  return parseTrainingPlanExecution(requireBody(res, '/pyfa/pyfa_query'));
+  return parseJwxtTrainingPlanExecution(requireBody(res, '/pyfa/pyfa_query'));
+}
+
+export async function fetchJwxtGradeQueryOptions(
+  session: SessionContext,
+): Promise<JwxtGradeQueryOptions> {
+  const queryRes = await jwxtGet(session, '/kscj/cjcx_query');
+  const queryHtml = requireBody(queryRes, '/kscj/cjcx_query');
+  let frameHtml: string | undefined;
+  try {
+    const frameRes = await jwxtGet(session, '/kscj/cjcx_frm');
+    if (frameRes.statusCode >= 200 && frameRes.statusCode < 300) {
+      frameHtml = frameRes.body;
+    }
+  } catch {
+    // Frame HTML is only used to discover the default semester.
+  }
+  return parseJwxtGradeQueryOptions(queryHtml, frameHtml);
+}
+
+export async function fetchJwxtGrades(
+  session: SessionContext,
+  filter: JwxtGradeFilter,
+): Promise<JwxtGradeResult> {
+  const fields: Record<string, string> = {
+    kksj: filter.semester ?? '',
+    kcxz: filter.courseNature ?? '',
+    kcmc: filter.courseName ?? '',
+    xsfs: filter.displayMode ?? 'all',
+  };
+  if (filter.showMakeupRetake) {
+    fields.sfxsbcxq = '1';
+  }
+  const res = await jwxtPostForm(session, '/kscj/cjcx_list', fields);
+  return parseJwxtGrades(requireBody(res, '/kscj/cjcx_list'));
 }

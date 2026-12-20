@@ -2,17 +2,13 @@ import { type HTMLElement, parse as parseHtml } from 'node-html-parser';
 
 export const DEFAULT_JWXT_KBJCMS_ID = '1B04E60AADF84BBFAFD6E86FCB406E51';
 
-export type JwxtMatrixQueryType =
-  | 'classTimetable'
-  | 'teacherTimetable'
-  | 'classroomTimetable'
-  | 'courseTimetable';
+export type JwxtMatrixQueryType = 'class' | 'teacher' | 'classroom' | 'course';
 
 export const JWXT_MATRIX_PAGE_PATHS: Record<JwxtMatrixQueryType, string> = {
-  classTimetable: '/kbcx/kbxx_xzb',
-  teacherTimetable: '/kbcx/kbxx_teacher',
-  classroomTimetable: '/kbcx/kbxx_classroom',
-  courseTimetable: '/kbcx/kbxx_kc',
+  class: '/kbcx/kbxx_xzb',
+  teacher: '/kbcx/kbxx_teacher',
+  classroom: '/kbcx/kbxx_classroom',
+  course: '/kbcx/kbxx_kc',
 };
 
 export interface JwxtOption {
@@ -108,6 +104,53 @@ export interface JwxtTrainingProgram {
   groups: JwxtTrainingProgramGroup[];
 }
 
+export interface JwxtGradeQueryOptions {
+  semesters: JwxtOption[];
+  defaultSemester: string;
+  courseNatures: JwxtOption[];
+  displayModes: JwxtOption[];
+}
+
+export interface JwxtGradeFilter {
+  semester?: string;
+  courseNature?: string;
+  courseName?: string;
+  displayMode?: string;
+  showMakeupRetake?: boolean;
+}
+
+export interface JwxtGradeSummary {
+  courseCount: string;
+  totalCredits: string;
+  averageGpa: string;
+  averageScore: string;
+}
+
+export interface JwxtGradeItem {
+  index: string;
+  semester: string;
+  courseCode: string;
+  courseName: string;
+  score: string;
+  dailyScore: string;
+  finalScore: string;
+  scoreFlag: string;
+  credits: string;
+  totalHours: string;
+  gpa: string;
+  makeupSemester: string;
+  assessmentMethod: string;
+  examNature: string;
+  courseAttribute: string;
+  courseNature: string;
+}
+
+export interface JwxtGradeResult {
+  conditionText: string;
+  summary: JwxtGradeSummary | null;
+  items: JwxtGradeItem[];
+}
+
 const DIVIDER_PATTERN = /-{5,}/;
 
 function cleanText(raw: string): string {
@@ -122,10 +165,10 @@ function splitBlocks(innerHtml: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-function extractLines(fragmentHtml: string): string[] {
-  const withNewlines = fragmentHtml.replace(/<br\s*\/?>/gi, '\n');
-  const root = parseHtml(withNewlines);
-  return root.text
+function extractLines(htmlFragment: string): string[] {
+  const withNewlines = htmlFragment.replace(/<br\s*\/?>/gi, '\n');
+  const text = parseHtml(withNewlines).text ?? '';
+  return text
     .split('\n')
     .map(cleanText)
     .filter((line) => line.length > 0);
@@ -139,6 +182,37 @@ function countSlotColumns(sectionCells: HTMLElement[]): number {
     count++;
   }
   return count;
+}
+
+function parseUnscheduledTable(doc: HTMLElement): JwxtTimetableCellEntry[] {
+  const entries: JwxtTimetableCellEntry[] = [];
+  const unscheduledTable = doc.querySelector('table#dataTables');
+  if (!unscheduledTable) return entries;
+  for (const row of unscheduledTable.querySelectorAll('tr')) {
+    if (row.querySelectorAll('td').length === 0) continue;
+    const cols = row.querySelectorAll('th, td');
+    if (cols.length < 9) continue;
+    const courseName = cleanText(cols[3]!.text);
+    if (!courseName) continue;
+    const nature = cleanText(cols[7]!.text);
+    const attr = cleanText(cols[8]!.text);
+    const tagParts: string[] = [];
+    if (nature) tagParts.push(nature);
+    if (attr && attr !== nature) tagParts.push(attr);
+    entries.push({
+      rowLabel: '无课表课程',
+      dayOfWeek: 0,
+      sectionSlot: '无课表',
+      courseCode: cleanText(cols[2]!.text),
+      courseName,
+      teacher: cleanText(cols[4]!.text),
+      classesText: cleanText(cols[1]!.text),
+      weeksText: tagParts.join(' · '),
+      classroom: '',
+      rawText: cols.map((c) => cleanText(c.text)).join(' | '),
+    });
+  }
+  return entries;
 }
 
 function parseMatrixLines(lines: string[]): {
@@ -196,36 +270,39 @@ function parseMatrixLines(lines: string[]): {
   return { courseCode, courseName, classesText, teacher, weeksText, classroom };
 }
 
-function parseUnscheduledRows(doc: HTMLElement, entries: JwxtTimetableCellEntry[]): void {
-  const unscheduledTable = doc.querySelector('table#dataTables');
-  if (!unscheduledTable) return;
-  for (const row of unscheduledTable.querySelectorAll('tr')) {
-    if (row.querySelectorAll('td').length === 0) continue;
-    const cols = row.querySelectorAll('th, td');
-    if (cols.length < 9) continue;
-    const courseName = cleanText(cols[3]!.text);
-    if (!courseName) continue;
-    const nature = cleanText(cols[7]!.text);
-    const attr = cleanText(cols[8]!.text);
-    const tagParts: string[] = [];
-    if (nature) tagParts.push(nature);
-    if (attr && attr !== nature) tagParts.push(attr);
-    entries.push({
-      rowLabel: '无课表课程',
-      dayOfWeek: 0,
-      sectionSlot: '无课表',
-      courseCode: cleanText(cols[2]!.text),
-      courseName,
-      teacher: cleanText(cols[4]!.text),
-      classesText: cleanText(cols[1]!.text),
-      weeksText: tagParts.join(' · '),
-      classroom: '',
-      rawText: cols.map((c) => cleanText(c.text)).join(' | '),
-    });
+function readSelect(
+  doc: HTMLElement,
+  idsOrNames: readonly string[],
+): { options: JwxtOption[]; selectedValue: string } {
+  let select: HTMLElement | null = null;
+  for (const key of idsOrNames) {
+    select = doc.querySelector(`select#${key}`) ?? doc.querySelector(`select[name="${key}"]`);
+    if (select) break;
   }
+  if (!select) return { options: [], selectedValue: '' };
+
+  const options: JwxtOption[] = [];
+  let selectedValue = '';
+  for (const opt of select.querySelectorAll('option')) {
+    const value = (opt.getAttribute('value') ?? '').trim();
+    const label = cleanText(opt.text);
+    if (opt.hasAttribute('selected') && value) {
+      selectedValue = value;
+    }
+    options.push({ value, label });
+  }
+  if (!selectedValue && options.length > 0) {
+    for (const opt of options) {
+      if (opt.value) {
+        selectedValue = opt.value;
+        break;
+      }
+    }
+  }
+  return { options, selectedValue };
 }
 
-export function parsePersonalTimetable(html: string): JwxtTimetableCellEntry[] {
+export function parseJwxtPersonalTimetable(html: string): JwxtTimetableCellEntry[] {
   const doc = parseHtml(html);
   const table = doc.querySelector('table#timetable');
   if (!table) return [];
@@ -241,9 +318,8 @@ export function parsePersonalTimetable(html: string): JwxtTimetableCellEntry[] {
     if (!sectionLabel || sectionLabel.includes('备注')) continue;
 
     for (let day = 1; day <= 7 && day < cells.length; day++) {
-      const cell = cells[day]!;
-      const target = cell.querySelector('div.kbcontent') ?? cell;
-      const blocks = splitBlocks(target.innerHTML);
+      const contentDiv = cells[day]!.querySelector('div.kbcontent') ?? cells[day]!;
+      const blocks = splitBlocks(contentDiv.innerHTML);
       for (const blockHtml of blocks) {
         const blockDoc = parseHtml(blockHtml);
         const lines = extractLines(blockHtml);
@@ -271,8 +347,8 @@ export function parsePersonalTimetable(html: string): JwxtTimetableCellEntry[] {
           rowLabel: sectionLabel,
           dayOfWeek: day,
           sectionSlot: sectionLabel,
-          courseName: lines[0]!,
           courseCode: '',
+          courseName: lines[0]!,
           teacher,
           classesText: '',
           weeksText,
@@ -283,11 +359,11 @@ export function parsePersonalTimetable(html: string): JwxtTimetableCellEntry[] {
     }
   }
 
-  parseUnscheduledRows(doc, entries);
+  entries.push(...parseUnscheduledTable(doc));
   return entries;
 }
 
-export function parseMatrixTimetable(html: string): JwxtTimetableCellEntry[] {
+export function parseJwxtMatrixTimetable(html: string): JwxtTimetableCellEntry[] {
   const doc = parseHtml(html);
   const table = doc.querySelector('table#timetable');
   if (!table) return [];
@@ -301,7 +377,6 @@ export function parseMatrixTimetable(html: string): JwxtTimetableCellEntry[] {
   const totalSlotCols = countSlotColumns(sectionCells);
   if (totalSlotCols <= 0) return [];
   const sectionsPerDay = Math.max(1, Math.min(20, Math.floor(totalSlotCols / 7)));
-
   const sectionSlots: string[] = [];
   for (let i = 1; i <= totalSlotCols; i++) {
     sectionSlots.push(cleanText(sectionCells[i]!.text));
@@ -318,17 +393,14 @@ export function parseMatrixTimetable(html: string): JwxtTimetableCellEntry[] {
     for (let idx = 0; idx < limit; idx++) {
       const cell = cells[idx + 1]!;
       const content = cell.querySelector('div.kbcontent1') ?? cell;
-      const rawText = cleanText(content.text);
-      if (!rawText) continue;
+      if (!cleanText(content.text)) continue;
 
       const dayOfWeek = Math.max(1, Math.min(7, Math.floor(idx / sectionsPerDay) + 1));
-      const sectionSlot = sectionSlots[idx] ?? '';
-
+      const sectionSlot = sectionSlots[idx]!;
       const blocks = splitBlocks(content.innerHTML);
       for (const blockHtml of blocks) {
         const lines = extractLines(blockHtml);
         if (lines.length === 0) continue;
-
         const parsed = parseMatrixLines(lines);
         entries.push({
           rowLabel,
@@ -346,11 +418,11 @@ export function parseMatrixTimetable(html: string): JwxtTimetableCellEntry[] {
     }
   }
 
-  parseUnscheduledRows(doc, entries);
+  entries.push(...parseUnscheduledTable(doc));
   return entries;
 }
 
-export function parseScheduleAdjustments(html: string): JwxtScheduleAdjustment[] {
+export function parseJwxtScheduleAdjustments(html: string): JwxtScheduleAdjustment[] {
   const doc = parseHtml(html);
   const table = doc.querySelector('table.layui-table') ?? doc.querySelector('table');
   if (!table) return [];
@@ -386,7 +458,7 @@ export function parseScheduleAdjustments(html: string): JwxtScheduleAdjustment[]
   return results;
 }
 
-export function parseTrainingPlanExecution(html: string): JwxtTrainingPlanCourse[] {
+export function parseJwxtTrainingPlanExecution(html: string): JwxtTrainingPlanCourse[] {
   const doc = parseHtml(html);
   const table = doc.querySelector('table#dataList') ?? doc.querySelector('table.layui-table');
   if (!table) return [];
@@ -436,14 +508,14 @@ function parseProgramCourse(cells: string[], offset: number): JwxtTrainingProgra
   };
 }
 
-export function parseTrainingProgram(html: string): JwxtTrainingProgram {
+export function parseJwxtTrainingProgram(html: string): JwxtTrainingProgram {
   const doc = parseHtml(html);
   const sections: string[] = [];
   const objectives: string[] = [];
   const dataTable = doc.querySelector('table#dataList');
   if (dataTable) {
     for (const row of dataTable.querySelectorAll('tr')) {
-      if (row.querySelector('table#mxh') || row.closest('table#mxh')) {
+      if (row.querySelector('table#mxh') || row.parentNode?.parentNode?.getAttribute?.('id') === 'mxh') {
         continue;
       }
       const text = cleanText(row.text);
@@ -482,9 +554,7 @@ export function parseTrainingProgram(html: string): JwxtTrainingProgram {
     for (const row of mxhTable.querySelectorAll('tr')) {
       const rawCells = row.querySelectorAll('th, td').map((c) => cleanText(c.text));
       const nonEmpty = rawCells.filter((t) => t.length > 0);
-      if (nonEmpty.length > 0) {
-        curriculumRows.push(nonEmpty);
-      }
+      if (nonEmpty.length > 0) curriculumRows.push(nonEmpty);
       if (rawCells.length === 0) continue;
 
       const first = rawCells[0]!;
@@ -494,16 +564,11 @@ export function parseTrainingProgram(html: string): JwxtTrainingProgram {
       if (first === '小计' || first === '合计') {
         summaryCredits = rawCells.length > 1 ? rawCells[1]! : '';
         summaryHours = rawCells.length > 6 ? rawCells[6]! : '';
-        if (first === '小计') {
-          flushGroup();
-        }
+        if (first === '小计') flushGroup();
         continue;
       }
-
       if (rawCells.length >= 13) {
-        if (currentCourses.length > 0) {
-          flushGroup();
-        }
+        if (currentCourses.length > 0) flushGroup();
         currentTitle = first;
         currentCourses.push(parseProgramCourse(rawCells, 1));
       } else if (rawCells.length === 12) {
@@ -516,68 +581,128 @@ export function parseTrainingProgram(html: string): JwxtTrainingProgram {
   return { sections, curriculumRows, objectives, groups };
 }
 
-export function parseAjaxOptions(jsonBody: string): JwxtOption[] {
-  const decoded = JSON.parse(jsonBody) as unknown;
+export function parseJwxtAjaxOptions(jsonBody: string): JwxtOption[] {
+  const decoded = JSON.parse(jsonBody);
   if (!Array.isArray(decoded)) return [];
   const options: JwxtOption[] = [];
   for (const item of decoded) {
     if (item && typeof item === 'object') {
-      const rec = item as Record<string, unknown>;
-      const value = String(rec.dm ?? '').trim();
-      const label = String(rec.dmmc ?? '').trim();
-      if (value || label) {
-        options.push({ value, label });
-      }
+      const obj = item as Record<string, unknown>;
+      const value = String(obj.dm ?? '').trim();
+      const label = String(obj.dmmc ?? '').trim();
+      if (value || label) options.push({ value, label });
     }
   }
   return options;
 }
 
-export function parseSectionCount(jsonBody: string): number {
-  const decoded = JSON.parse(jsonBody) as unknown;
-  if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
-    const mtdjs = (decoded as Record<string, unknown>).mtdjs;
-    if (typeof mtdjs === 'number') return mtdjs;
+export function parseJwxtSectionCount(jsonBody: string): number {
+  const decoded = JSON.parse(jsonBody);
+  if (decoded && typeof decoded === 'object' && typeof (decoded as Record<string, unknown>).mtdjs === 'number') {
+    return Math.trunc((decoded as Record<string, unknown>).mtdjs as number);
   }
   return 0;
 }
 
-function readSelect(
-  doc: HTMLElement,
-  idsOrNames: string[],
-): { options: JwxtOption[]; selectedValue: string } {
-  let select: HTMLElement | null = null;
-  for (const key of idsOrNames) {
-    select = doc.querySelector(`select#${key}`) ?? doc.querySelector(`select[name="${key}"]`);
-    if (select) break;
-  }
-  if (!select) {
-    return { options: [], selectedValue: '' };
-  }
+export function parseJwxtGradeQueryOptions(
+  queryHtml: string,
+  frameHtml?: string,
+): JwxtGradeQueryOptions {
+  const doc = parseHtml(queryHtml);
+  const semesters = readSelect(doc, ['kksj']);
+  const courseNatures = readSelect(doc, ['kcxz']);
+  const displayModes = readSelect(doc, ['xsfs']);
 
-  const options: JwxtOption[] = [];
-  let selectedValue = '';
-  for (const opt of select.querySelectorAll('option')) {
-    const value = (opt.getAttribute('value') ?? '').trim();
-    const label = cleanText(opt.text);
-    if (opt.getAttribute('selected') !== undefined && value) {
-      selectedValue = value;
-    }
-    options.push({ value, label });
-  }
-
-  if (!selectedValue && options.length > 0) {
-    for (const opt of options) {
-      if (opt.value) {
-        selectedValue = opt.value;
+  let defaultSemester = '';
+  if (frameHtml) {
+    const frameDoc = parseHtml(frameHtml);
+    for (const frame of frameDoc.querySelectorAll('frame, iframe')) {
+      const src = frame.getAttribute('src') ?? '';
+      if (!src.includes('cjcx_list')) continue;
+      const match = /[?&]kksj=([^&#\s]+)/.exec(src);
+      if (match?.[1]) {
+        defaultSemester = decodeURIComponent(match[1].replace(/\+/g, ' ')).trim();
         break;
       }
     }
   }
-  return { options, selectedValue };
+  if (!defaultSemester && semesters.selectedValue) {
+    defaultSemester = semesters.selectedValue;
+  }
+
+  return {
+    semesters: semesters.options,
+    defaultSemester,
+    courseNatures: courseNatures.options,
+    displayModes: displayModes.options,
+  };
 }
 
-export function parseQueryOptions(html: string): JwxtQueryOptions {
+export function parseJwxtGrades(html: string): JwxtGradeResult {
+  const doc = parseHtml(html);
+  const table = doc.querySelector('table#dataList') ?? doc.querySelector('table.layui-table');
+
+  const bodyEl = doc.querySelector('body') ?? doc;
+  const bodyText = cleanText(bodyEl.text);
+  let conditionText = '';
+  const condMatch = /查询条件[：:]\s*(\S+)/.exec(bodyText);
+  if (condMatch?.[1]) {
+    conditionText = condMatch[1].trim();
+  }
+
+  let summary: JwxtGradeSummary | null = null;
+  const countMatch = /所修门数[：:]\s*([^\s]+)/.exec(bodyText);
+  const creditMatch = /所修总学分[：:]\s*([^\s]+)/.exec(bodyText);
+  const gpaMatch = /平均学分绩点[：:]\s*([^\s]+)/.exec(bodyText);
+  const avgMatch = /平均成绩[：:]\s*([^\s]+)/.exec(bodyText);
+  if (countMatch || creditMatch || gpaMatch || avgMatch) {
+    summary = {
+      courseCount: countMatch?.[1] ?? '',
+      totalCredits: creditMatch?.[1] ?? '',
+      averageGpa: gpaMatch?.[1] ?? '',
+      averageScore: avgMatch?.[1] ?? '',
+    };
+  }
+
+  if (!table) {
+    return { conditionText, summary, items: [] };
+  }
+  const rows = table.querySelectorAll('tr');
+  if (rows.length < 2) {
+    return { conditionText, summary, items: [] };
+  }
+
+  const items: JwxtGradeItem[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const cols = rows[i]!.querySelectorAll('td, th');
+    if (cols.length < 16) continue;
+    const courseName = cleanText(cols[3]!.text);
+    if (!courseName) continue;
+
+    items.push({
+      index: cleanText(cols[0]!.text),
+      semester: cleanText(cols[1]!.text),
+      courseCode: cleanText(cols[2]!.text),
+      courseName,
+      score: cleanText(cols[4]!.text),
+      dailyScore: cleanText(cols[5]!.text),
+      finalScore: cleanText(cols[6]!.text),
+      scoreFlag: cleanText(cols[7]!.text),
+      credits: cleanText(cols[8]!.text),
+      totalHours: cleanText(cols[9]!.text),
+      gpa: cleanText(cols[10]!.text),
+      makeupSemester: cleanText(cols[11]!.text),
+      assessmentMethod: cleanText(cols[12]!.text),
+      examNature: cleanText(cols[13]!.text),
+      courseAttribute: cleanText(cols[14]!.text),
+      courseNature: cleanText(cols[15]!.text),
+    });
+  }
+
+  return { conditionText, summary, items };
+}
+
+export function parseJwxtQueryOptions(html: string): JwxtQueryOptions {
   const doc = parseHtml(html);
   const semesterRes = readSelect(doc, ['xnxqh', 'xnxq01id', 'xnxqid']);
   return {
@@ -594,3 +719,15 @@ export function parseQueryOptions(html: string): JwxtQueryOptions {
     weekdays: readSelect(doc, ['skxq1']).options,
   };
 }
+
+// Backwards-compatible aliases used by origin/main v0.2.9 tests.
+export {
+  parseJwxtAjaxOptions as parseAjaxOptions,
+  parseJwxtMatrixTimetable as parseMatrixTimetable,
+  parseJwxtPersonalTimetable as parsePersonalTimetable,
+  parseJwxtQueryOptions as parseQueryOptions,
+  parseJwxtScheduleAdjustments as parseScheduleAdjustments,
+  parseJwxtSectionCount as parseSectionCount,
+  parseJwxtTrainingPlanExecution as parseTrainingPlanExecution,
+  parseJwxtTrainingProgram as parseTrainingProgram,
+};

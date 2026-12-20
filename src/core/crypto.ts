@@ -620,3 +620,12 @@ export function md5Hex(input: string): string {
     )
     .join('');
 }
+
+/**
+ * Computes the `X-SR-A` request signature header used by Relax/CMDB JSON-RPC
+ * backends (`bxpt.hunau.edu.cn` and `ehall.hunau.edu.cn`).
+ */
+export function computeRelaxStamp(payload: unknown, timestamp: number): string {
+  const rawStamp = `jsonrpc: ${JSON.stringify(payload)}`;
+  return md5Hex(rawStamp) + timestamp.toString(16);
+}

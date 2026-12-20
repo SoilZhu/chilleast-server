@@ -47,6 +47,7 @@ export async function fetchNoticeList(
       filterTags: '',
     },
     {
+      idempotent: true,
       headers: {
         'X-Requested-With': 'XMLHttpRequest',
         Referer: `${NOTICE_BASE_URL}/pc/notice/myNotice`,

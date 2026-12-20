@@ -39,6 +39,7 @@ async function _fetchStudentProfileInternal(
   const url = `${CampusEndpoints.ydjwxtBaseUrl}/njwhd/student/my`;
   const res = await session.http.postJson(url, '', {
     headers: ydjwxtHeaders(token),
+    idempotent: true,
   });
 
   if (res.statusCode === 401 || res.statusCode === 403) {

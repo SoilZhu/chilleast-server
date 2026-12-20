@@ -38,6 +38,7 @@ async function ydjwxtPost<T>(
   const token = await getYdjwxtToken(session, options?.isRetry ?? false);
   const res = await session.http.postJson(url, options?.body ?? '', {
     headers: ydjwxtHeaders(token),
+    idempotent: true,
   });
   if (res.statusCode === 401 || res.statusCode === 403) {
     if (!options?.isRetry) {

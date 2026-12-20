@@ -1,7 +1,16 @@
 import { Hono } from 'hono';
 import type { Env } from '../../env';
-import { BadRequestError } from '../../core/errors';
+import { BadRequestError, okJson } from '../../core/errors';
 import { requireSession } from '../../core/middleware';
+import {
+  deepseekFetchSiteInfo,
+  deepseekFetchToken,
+  deepseekListConversations,
+  deepseekListMessages,
+  deepseekRenameConversation,
+  deepseekSendMessageStream,
+  deepseekStopMessage,
+} from './deepseek';
 
 const BLOCKED_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
 
@@ -98,4 +107,70 @@ aiRoutes.post('/proxy', async (c) => {
     status: upstream.status,
     headers: responseHeaders,
   });
+});
+
+aiRoutes.get('/deepseek/passport', async (c) => {
+  const token = await deepseekFetchToken(c.get('session'));
+  return okJson(c, { token });
+});
+
+aiRoutes.get('/deepseek/site', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  return okJson(c, await deepseekFetchSiteInfo(c.get('session'), token));
+});
+
+aiRoutes.get('/deepseek/conversations', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  const limit = Number.parseInt(c.req.query('limit') ?? '100', 10) || 100;
+  return okJson(c, await deepseekListConversations(c.get('session'), limit, token));
+});
+
+aiRoutes.get('/deepseek/messages', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  const conversationId = c.req.query('conversationId')?.trim();
+  if (!conversationId) throw new BadRequestError('缺少 conversationId 参数', 'bad_request');
+  const limit = Number.parseInt(c.req.query('limit') ?? '20', 10) || 20;
+  const lastId = c.req.query('lastId') ?? '';
+  return okJson(
+    c,
+    await deepseekListMessages(c.get('session'), { conversationId, limit, lastId }, token),
+  );
+});
+
+aiRoutes.post('/deepseek/conversations/:id/name', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  const conversationId = c.req.param('id')?.trim();
+  if (!conversationId) throw new BadRequestError('缺少 conversationId', 'bad_request');
+  const body = await c.req.json<{ name?: string }>();
+  if (!body.name?.trim()) throw new BadRequestError('缺少 name 参数', 'bad_request');
+  return okJson(
+    c,
+    await deepseekRenameConversation(c.get('session'), { conversationId, name: body.name }, token),
+  );
+});
+
+aiRoutes.post('/deepseek/chat-messages', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  const body = await c.req.json<{
+    query?: string;
+    conversationId?: string;
+    parentMessageId?: string | null;
+  }>();
+  if (!body.query?.trim()) throw new BadRequestError('缺少 query 参数', 'bad_request');
+  return deepseekSendMessageStream(
+    c.get('session'),
+    {
+      query: body.query,
+      conversationId: body.conversationId,
+      parentMessageId: body.parentMessageId,
+    },
+    token,
+  );
+});
+
+aiRoutes.post('/deepseek/chat-messages/:taskId/stop', async (c) => {
+  const token = c.req.header('x-deepseek-token');
+  const taskId = c.req.param('taskId')?.trim();
+  if (!taskId) throw new BadRequestError('缺少 taskId', 'bad_request');
+  return okJson(c, await deepseekStopMessage(c.get('session'), taskId, token));
 });
