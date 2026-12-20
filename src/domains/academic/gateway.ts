@@ -11,13 +11,11 @@ import {
   parseExamListHtml,
   parseScoreList,
   parseSemesterList,
-  parseStudentProfileData,
   parseWeekJson,
   type ClassroomModel,
   type CourseModel,
   type ScoreModel,
   type SemesterModel,
-  type StudentProfile,
 } from './parser';
 
 function ydjwxtHeaders(token: string): Record<string, string> {
@@ -173,22 +171,6 @@ export async function queryClassrooms(
     throw new CampusError(String(map.Msg ?? '查询空教室失败'), 502, 'upstream_changed');
   }
   return parseClassroomsJson(map);
-}
-
-export async function fetchStudentProfile(session: SessionContext): Promise<StudentProfile> {
-  const map = await ydjwxtPost(
-    session,
-    `${CampusEndpoints.ydjwxtBaseUrl}/njwhd/student/my`,
-    '获取个人信息',
-  );
-  if (String(map.code ?? '') !== '1') {
-    throw new CampusError(
-      String(map.Msg ?? map.msg ?? '获取个人信息失败'),
-      400,
-      String(map.code ?? 'error'),
-    );
-  }
-  return parseStudentProfileData(map.data);
 }
 
 export async function fetchExams(session: SessionContext): Promise<Array<Record<string, unknown>>> {
