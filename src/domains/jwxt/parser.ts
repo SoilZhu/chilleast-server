@@ -719,3 +719,15 @@ export function parseJwxtQueryOptions(html: string): JwxtQueryOptions {
     weekdays: readSelect(doc, ['skxq1']).options,
   };
 }
+
+// Backwards-compatible aliases used by origin/main v0.2.9 tests.
+export {
+  parseJwxtAjaxOptions as parseAjaxOptions,
+  parseJwxtMatrixTimetable as parseMatrixTimetable,
+  parseJwxtPersonalTimetable as parsePersonalTimetable,
+  parseJwxtQueryOptions as parseQueryOptions,
+  parseJwxtScheduleAdjustments as parseScheduleAdjustments,
+  parseJwxtSectionCount as parseSectionCount,
+  parseJwxtTrainingPlanExecution as parseTrainingPlanExecution,
+  parseJwxtTrainingProgram as parseTrainingProgram,
+};

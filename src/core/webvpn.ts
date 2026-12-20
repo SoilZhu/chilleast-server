@@ -1,4 +1,9 @@
 import { aes128Cfb128Decrypt, aes128Cfb128Encrypt } from './crypto';
+import { CampusEndpoints } from './endpoints';
+import type { CampusHttpClient, CampusHttpResponse, RequestOptions } from './http';
+import type { SessionContext } from './session';
+
+export const WEBVPN_TICKET_COOKIE = 'wengine_vpn_ticketwebvpn_hunau_edu_cn';
 
 export type CampusProxyMode = 'auto' | 'direct' | 'webvpn';
 
@@ -151,5 +156,90 @@ export class WebVpnUrlCodec {
     } catch {
       return null;
     }
+  }
+}
+
+export const defaultWebVpnCodec = new WebVpnUrlCodec();
+
+export async function ensureWebVpnSession(
+  http: CampusHttpClient,
+  force = false,
+): Promise<boolean> {
+  if (!force && http.cookieJar.getCookieValue(WEBVPN_TICKET_COOKIE, WebVpnUrlCodec.defaultVpnHost)) {
+    return true;
+  }
+
+  try {
+    const res = await http.get(CampusEndpoints.webvpnLoginUrl, {
+      followRedirects: true,
+      maxRedirects: 10,
+      timeoutMs: 15_000,
+    });
+    const hasTicket = Boolean(
+      http.cookieJar.getCookieValue(WEBVPN_TICKET_COOKIE, WebVpnUrlCodec.defaultVpnHost),
+    );
+    return (
+      hasTicket ||
+      (res.statusCode >= 200 &&
+        res.statusCode < 400 &&
+        !defaultWebVpnCodec.isWebVpnLoginUri(res.finalUri))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function requestWithWebVpn(
+  session: SessionContext,
+  method: string,
+  uri: string | URL,
+  options: RequestOptions = {},
+  codec: WebVpnUrlCodec = defaultWebVpnCodec,
+): Promise<CampusHttpResponse> {
+  const target = typeof uri === 'string' ? new URL(uri) : new URL(uri.toString());
+  const shouldEncode = codec.shouldProxy(target);
+
+  if (shouldEncode && target.protocol === 'http:') {
+    await ensureWebVpnSession(session.http);
+    const encoded = codec.encode(target);
+    const encodedReferer = options.referer
+      ? codec.encode(typeof options.referer === 'string' ? new URL(options.referer) : options.referer)
+      : undefined;
+    return session.http.request(method, encoded, {
+      ...options,
+      referer: encodedReferer,
+    });
+  }
+
+  try {
+    const directRes = await session.http.request(method, target, options);
+    if (shouldEncode && directRes.statusCode === 483) {
+      const ok = await ensureWebVpnSession(session.http);
+      if (ok) {
+        const encoded = codec.encode(target);
+        const encodedReferer = options.referer
+          ? codec.encode(
+              typeof options.referer === 'string' ? new URL(options.referer) : options.referer,
+            )
+          : undefined;
+        return session.http.request(method, encoded, {
+          ...options,
+          referer: encodedReferer,
+        });
+      }
+    }
+    return directRes;
+  } catch (err) {
+    if (!shouldEncode) throw err;
+    const ok = await ensureWebVpnSession(session.http);
+    if (!ok) throw err;
+    const encoded = codec.encode(target);
+    const encodedReferer = options.referer
+      ? codec.encode(typeof options.referer === 'string' ? new URL(options.referer) : options.referer)
+      : undefined;
+    return session.http.request(method, encoded, {
+      ...options,
+      referer: encodedReferer,
+    });
   }
 }

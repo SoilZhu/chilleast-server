@@ -235,6 +235,57 @@ function aes128EcbDecrypt(cipher: Uint8Array, keyStr: string): Uint8Array {
   return out.subarray(0, out.length - pad);
 }
 
+export function aes128Cfb128Encrypt(
+  plain: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array,
+): Uint8Array {
+  const rk = aes128ExpandKey(key);
+  const paddedLen = plain.length % 16 === 0 ? plain.length : plain.length + (16 - (plain.length % 16));
+  const padded = new Uint8Array(paddedLen);
+  padded.set(plain, 0);
+  // Match wengine-vpn padding with ASCII '0' (0x30)
+  for (let i = plain.length; i < paddedLen; i++) {
+    padded[i] = 0x30;
+  }
+
+  const out = new Uint8Array(paddedLen);
+  let feedback = new Uint8Array(iv);
+  for (let offset = 0; offset < paddedLen; offset += 16) {
+    const keystream = aes128EncryptBlock(feedback, rk);
+    const cipherBlock = new Uint8Array(16);
+    for (let j = 0; j < 16; j++) {
+      cipherBlock[j] = padded[offset + j]! ^ keystream[j]!;
+    }
+    out.set(cipherBlock, offset);
+    feedback = cipherBlock;
+  }
+  return out;
+}
+
+export function aes128Cfb128Decrypt(
+  cipher: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array,
+): Uint8Array {
+  const rk = aes128ExpandKey(key);
+  const paddedLen = cipher.length % 16 === 0 ? cipher.length : cipher.length + (16 - (cipher.length % 16));
+  const padded = new Uint8Array(paddedLen);
+  padded.set(cipher, 0);
+
+  const out = new Uint8Array(paddedLen);
+  let feedback = new Uint8Array(iv);
+  for (let offset = 0; offset < paddedLen; offset += 16) {
+    const keystream = aes128EncryptBlock(feedback, rk);
+    const cipherBlock = padded.subarray(offset, offset + 16);
+    for (let j = 0; j < 16; j++) {
+      out[offset + j] = cipherBlock[j]! ^ keystream[j]!;
+    }
+    feedback = new Uint8Array(cipherBlock);
+  }
+  return out.subarray(0, cipher.length);
+}
+
 export class DkywCrypto {
   private static readonly CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -577,52 +628,4 @@ export function md5Hex(input: string): string {
 export function computeRelaxStamp(payload: unknown, timestamp: number): string {
   const rawStamp = `jsonrpc: ${JSON.stringify(payload)}`;
   return md5Hex(rawStamp) + timestamp.toString(16);
-}
-
-// ============================================================================
-// Pure-TS AES-128-CFB-128 (for wengine-vpn / WebVPN URL codec)
-// ============================================================================
-
-export function aes128Cfb128Encrypt(plain: Uint8Array, key: Uint8Array, iv: Uint8Array): Uint8Array {
-  const rk = aes128ExpandKey(key);
-  const out = new Uint8Array(plain.length);
-  let feedback: Uint8Array = new Uint8Array(iv.subarray(0, 16));
-  for (let offset = 0; offset < plain.length; offset += 16) {
-    const keystream = aes128EncryptBlock(feedback, rk);
-    const blockEnd = Math.min(offset + 16, plain.length);
-    const nextFeedback = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) {
-      if (offset + i < blockEnd) {
-        const c = (plain[offset + i]! ^ keystream[i]!) & 0xff;
-        out[offset + i] = c;
-        nextFeedback[i] = c;
-      } else {
-        nextFeedback[i] = 0;
-      }
-    }
-    feedback = nextFeedback;
-  }
-  return out;
-}
-
-export function aes128Cfb128Decrypt(cipher: Uint8Array, key: Uint8Array, iv: Uint8Array): Uint8Array {
-  const rk = aes128ExpandKey(key);
-  const out = new Uint8Array(cipher.length);
-  let feedback: Uint8Array = new Uint8Array(iv.subarray(0, 16));
-  for (let offset = 0; offset < cipher.length; offset += 16) {
-    const keystream = aes128EncryptBlock(feedback, rk);
-    const blockEnd = Math.min(offset + 16, cipher.length);
-    const nextFeedback = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) {
-      if (offset + i < blockEnd) {
-        const c = cipher[offset + i]!;
-        out[offset + i] = (c ^ keystream[i]!) & 0xff;
-        nextFeedback[i] = c;
-      } else {
-        nextFeedback[i] = 0;
-      }
-    }
-    feedback = nextFeedback;
-  }
-  return out;
 }

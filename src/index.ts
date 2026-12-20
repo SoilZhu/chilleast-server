@@ -8,7 +8,9 @@ import { authRoutes } from './domains/auth/routes';
 import { campusBusRoutes } from './domains/campus-bus/routes';
 import { campusRoutes, electricityRoutes, hotWaterRoutes } from './domains/campus/routes';
 import { cloudiskRoutes } from './domains/cloudisk/routes';
+import { deepseekRoutes } from './domains/deepseek/routes';
 import { ehallRoutes } from './domains/ehall/routes';
+import { emailApplyRoutes } from './domains/email-apply/routes';
 import { jwxtRoutes } from './domains/jwxt/routes';
 import { libraryRoutes } from './domains/library/routes';
 import { repairRoutes, sunshineRoutes } from './domains/services/routes';
@@ -22,7 +24,7 @@ app.use(
   cors({
     origin: '*',
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Client-Session'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Client-Session', 'X-DeepSeek-Token'],
     exposeHeaders: ['X-Client-Session'],
   }),
 );
@@ -58,6 +60,7 @@ for (const path of ['/api/health', '/api', '/api/']) {
 
 app.route('/api/auth', authRoutes);
 app.route('/api/academic', academicRoutes);
+app.route('/api/jwxt', jwxtRoutes);
 app.route('/api/study', studyRoutes);
 app.route('/api/study/cloudisk', cloudiskRoutes);
 app.route('/api/cloudisk', cloudiskRoutes);
@@ -72,10 +75,12 @@ app.route('/api/campus/sunshine', sunshineRoutes);
 app.route('/api/sunshine', sunshineRoutes);
 app.route('/api/campus/repair', repairRoutes);
 app.route('/api/repair', repairRoutes);
+app.route('/api/campus/email-apply', emailApplyRoutes);
+app.route('/api/email-apply', emailApplyRoutes);
 app.route('/api/campus', campusRoutes);
 app.route('/api/ehall', ehallRoutes);
-app.route('/api/jwxt', jwxtRoutes);
 app.route('/api/xgxt', xgxtRoutes);
 app.route('/api/ai', aiRoutes);
+app.route('/api/deepseek', deepseekRoutes);
 
 export default app;
