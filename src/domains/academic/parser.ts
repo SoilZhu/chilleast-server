@@ -1,4 +1,5 @@
 import { parse as parseHtml, type HTMLElement } from 'node-html-parser';
+import { UpstreamChangedError } from '../../core/errors';
 
 // ============================================================================
 // Timetable (YDJWXT JSON)
@@ -249,6 +250,63 @@ export function parseClassroomsJson(json: Record<string, unknown>): ClassroomMod
   }
 
   return results;
+}
+
+// ============================================================================
+// Student Profile (YDJWXT /njwhd/student/my)
+// ============================================================================
+
+export interface StudentProfile {
+  studentId: string;
+  name: string;
+  gender: string;
+  dateBirth: string;
+  className: string;
+  majorName: string;
+  academy: string;
+  trainingLevel: string;
+  inGrade: string;
+}
+
+export function parseStudentProfileData(rawData: unknown): StudentProfile {
+  let item: Record<string, unknown> | null = null;
+  if (Array.isArray(rawData)) {
+    for (const entry of rawData) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        item = entry as Record<string, unknown>;
+        break;
+      }
+    }
+  } else if (rawData && typeof rawData === 'object' && !Array.isArray(rawData)) {
+    item = rawData as Record<string, unknown>;
+  }
+
+  if (!item || Object.keys(item).length === 0) {
+    throw new UpstreamChangedError('移动教务个人信息返回为空');
+  }
+
+  const readField = (key: string): string => {
+    const val = item![key];
+    return val == null ? '' : String(val).trim();
+  };
+
+  const studentId = readField('studentID');
+  const name = readField('name');
+  if (!studentId && !name) {
+    throw new UpstreamChangedError('移动教务个人信息缺少学号与姓名');
+  }
+
+  return {
+    studentId,
+    name,
+    gender: readField('gender'),
+    dateBirth: readField('dateBirth'),
+    className: readField('className'),
+    majorName: readField('majorName'),
+    academy: readField('academy'),
+    trainingLevel: readField('trainingLevel'),
+    inGrade: readField('inGrade'),
+  };
 }
 
 // ============================================================================
