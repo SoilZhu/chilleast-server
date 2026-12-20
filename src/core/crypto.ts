@@ -569,3 +569,60 @@ export function md5Hex(input: string): string {
     )
     .join('');
 }
+
+/**
+ * Computes the `X-SR-A` request signature header used by Relax/CMDB JSON-RPC
+ * backends (`bxpt.hunau.edu.cn` and `ehall.hunau.edu.cn`).
+ */
+export function computeRelaxStamp(payload: unknown, timestamp: number): string {
+  const rawStamp = `jsonrpc: ${JSON.stringify(payload)}`;
+  return md5Hex(rawStamp) + timestamp.toString(16);
+}
+
+// ============================================================================
+// Pure-TS AES-128-CFB-128 (for wengine-vpn / WebVPN URL codec)
+// ============================================================================
+
+export function aes128Cfb128Encrypt(plain: Uint8Array, key: Uint8Array, iv: Uint8Array): Uint8Array {
+  const rk = aes128ExpandKey(key);
+  const out = new Uint8Array(plain.length);
+  let feedback: Uint8Array = new Uint8Array(iv.subarray(0, 16));
+  for (let offset = 0; offset < plain.length; offset += 16) {
+    const keystream = aes128EncryptBlock(feedback, rk);
+    const blockEnd = Math.min(offset + 16, plain.length);
+    const nextFeedback = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) {
+      if (offset + i < blockEnd) {
+        const c = (plain[offset + i]! ^ keystream[i]!) & 0xff;
+        out[offset + i] = c;
+        nextFeedback[i] = c;
+      } else {
+        nextFeedback[i] = 0;
+      }
+    }
+    feedback = nextFeedback;
+  }
+  return out;
+}
+
+export function aes128Cfb128Decrypt(cipher: Uint8Array, key: Uint8Array, iv: Uint8Array): Uint8Array {
+  const rk = aes128ExpandKey(key);
+  const out = new Uint8Array(cipher.length);
+  let feedback: Uint8Array = new Uint8Array(iv.subarray(0, 16));
+  for (let offset = 0; offset < cipher.length; offset += 16) {
+    const keystream = aes128EncryptBlock(feedback, rk);
+    const blockEnd = Math.min(offset + 16, cipher.length);
+    const nextFeedback = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) {
+      if (offset + i < blockEnd) {
+        const c = cipher[offset + i]!;
+        out[offset + i] = (c ^ keystream[i]!) & 0xff;
+        nextFeedback[i] = c;
+      } else {
+        nextFeedback[i] = 0;
+      }
+    }
+    feedback = nextFeedback;
+  }
+  return out;
+}

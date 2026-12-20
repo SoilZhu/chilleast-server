@@ -353,6 +353,23 @@ export async function exchangeCasTicket(
   }
 }
 
+export async function acquireWebVpnTicket(client: CampusHttpClient): Promise<void> {
+  const vpnBase = new URL(CampusEndpoints.webvpnBaseUrl);
+  const vpnLoginCas = new URL(CampusEndpoints.webvpnLoginUrl);
+  const ssoTicketReq = new URL(CampusEndpoints.ssoLoginUrl);
+  ssoTicketReq.searchParams.set('service', vpnLoginCas.toString());
+
+  await client.get(new URL('/login', vpnBase), { followRedirects: false });
+  const ssoRes = await client.get(ssoTicketReq, { followRedirects: false });
+  const location = ssoRes.headers.get('location');
+  const ticket = location ? new URL(location, ssoTicketReq).searchParams.get('ticket') : null;
+  if (CampusHttpClient.isRedirectStatus(ssoRes.statusCode) && ticket) {
+    const callbackUrl = new URL(vpnLoginCas.toString());
+    callbackUrl.searchParams.set('ticket', ticket);
+    await client.get(callbackUrl, { followRedirects: true, maxRedirects: 10 });
+  }
+}
+
 function extractTokenFromUri(url: URL): string | null {
   const direct = url.searchParams.get('token');
   if (direct) return direct;

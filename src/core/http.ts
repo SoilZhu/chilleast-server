@@ -1,6 +1,7 @@
 import { CampusCookieJar } from './cookie-jar';
 import { CampusEndpoints } from './endpoints';
 import { NetworkFailureError } from './errors';
+import { HttpRetryPolicy, waitForRetry } from './http-retry';
 
 export interface CampusHttpResponse {
   statusCode: number;
@@ -21,22 +22,30 @@ export interface RequestOptions {
   timeoutMs?: number;
   body?: string | Uint8Array;
   decodeBody?: (bytes: Uint8Array) => string;
+  retryPolicy?: HttpRetryPolicy;
+  idempotent?: boolean;
 }
 
 export class CampusHttpClient {
   readonly cookieJar: CampusCookieJar;
   readonly defaultUserAgent: string;
   readonly defaultUpgradeInsecureHosts: readonly string[];
+  readonly retryPolicy: HttpRetryPolicy;
+  readonly retryDelayFn: (delayMs: number) => Promise<void>;
 
   constructor(options?: {
     cookieJar?: CampusCookieJar;
     defaultUserAgent?: string;
     defaultUpgradeInsecureHosts?: readonly string[];
+    retryPolicy?: HttpRetryPolicy;
+    retryDelayFn?: (delayMs: number) => Promise<void>;
   }) {
     this.cookieJar = options?.cookieJar ?? new CampusCookieJar();
     this.defaultUserAgent = options?.defaultUserAgent ?? CampusEndpoints.defaultMobileUserAgent;
     this.defaultUpgradeInsecureHosts =
       options?.defaultUpgradeInsecureHosts ?? CampusEndpoints.defaultUpgradeInsecureHosts;
+    this.retryPolicy = options?.retryPolicy ?? HttpRetryPolicy.standard;
+    this.retryDelayFn = options?.retryDelayFn ?? waitForRetry;
   }
 
   static isRedirectStatus(status: number): boolean {
@@ -130,20 +139,43 @@ export class CampusHttpClient {
       }
 
       let res: Response;
-      try {
-        res = await fetch(currentUrl.toString(), {
-          method,
-          headers: reqHeaders,
-          body: method === 'GET' || method === 'HEAD' ? undefined : (body as BodyInit | undefined),
-          redirect: 'manual',
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (err) {
-        throw new NetworkFailureError(
-          `上游请求失败 (${currentUrl.hostname}): ${err instanceof Error ? err.message : String(err)}`,
-          'network_failure',
-          err,
-        );
+      const policy =
+        options.retryPolicy ??
+        (options.idempotent ? HttpRetryPolicy.idempotentRead : this.retryPolicy);
+      let attempt = 0;
+      while (true) {
+        try {
+          res = await fetch(currentUrl.toString(), {
+            method,
+            headers: reqHeaders,
+            body: method === 'GET' || method === 'HEAD' ? undefined : (body as BodyInit | undefined),
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+        } catch (err) {
+          if (policy.shouldRetryError(err, attempt, method)) {
+            const delayMs = policy.computeDelayMs(attempt);
+            attempt++;
+            await this.retryDelayFn(delayMs);
+            continue;
+          }
+          throw new NetworkFailureError(
+            `上游请求失败 (${currentUrl.hostname}): ${err instanceof Error ? err.message : String(err)}`,
+            'network_failure',
+            err,
+          );
+        }
+
+        if (policy.shouldRetryStatus(res.status, attempt, method)) {
+          await res.arrayBuffer().catch(() => {});
+          const delayMs = policy.computeDelayMs(attempt, {
+            retryAfterHeader: res.headers.get('retry-after'),
+          });
+          attempt++;
+          await this.retryDelayFn(delayMs);
+          continue;
+        }
+        break;
       }
 
       const setCookies =
