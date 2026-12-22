@@ -120,6 +120,25 @@ export function parseConstructDataRelationship(
   return result;
 }
 
+export function extractEhallValidationMessages(validate: unknown): string[] {
+  const messages: string[] = [];
+  if (!validate || typeof validate !== 'object' || Array.isArray(validate)) {
+    return messages;
+  }
+  const v = validate as Record<string, unknown>;
+  for (const key of ['form', 'fields'] as const) {
+    const issues = v[key];
+    if (!Array.isArray(issues)) continue;
+    for (const issue of issues) {
+      if (!issue || typeof issue !== 'object') continue;
+      const obj = issue as Record<string, unknown>;
+      const msg = String(obj.message ?? obj.display_name ?? '').trim();
+      if (msg) messages.push(msg);
+    }
+  }
+  return messages;
+}
+
 export function parseEhallSubmitResult(result: unknown): EhallSubmitResult {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     return {
@@ -136,21 +155,7 @@ export function parseEhallSubmitResult(result: unknown): EhallSubmitResult {
       fieldErrors: [],
     };
   }
-  const messages: string[] = [];
-  const validate = map.validate;
-  if (validate && typeof validate === 'object' && !Array.isArray(validate)) {
-    const v = validate as Record<string, unknown>;
-    for (const key of ['form', 'fields']) {
-      const issues = v[key];
-      if (!Array.isArray(issues)) continue;
-      for (const issue of issues) {
-        if (!issue || typeof issue !== 'object') continue;
-        const obj = issue as Record<string, unknown>;
-        const msg = String(obj.message ?? obj.display_name ?? '').trim();
-        if (msg) messages.push(msg);
-      }
-    }
-  }
+  const messages = extractEhallValidationMessages(map.validate);
   return {
     success: false,
     message: messages.length > 0 ? messages.join('\n') : '提交未通过校验，请检查填写内容',

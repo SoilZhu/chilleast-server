@@ -1,6 +1,6 @@
 import { EhallRpcClient } from '../../core/ehall-rpc';
 import type { SessionContext } from '../../core/session';
-import { createEhallClient } from './gateway';
+import { createEhallClient, extractEhallValidationMessages } from './gateway';
 
 export const EMAIL_APPLY_SERVICE_CATALOG_ID = '8431e774-642a-11ea-885f-93c5bc182ae4';
 export const EMAIL_APPLY_DEFAULT_FORM_ID = 'a6d21eb7-ddd5-494f-8977-c7f118abae47';
@@ -88,24 +88,7 @@ export function parseEmailApplySubmitResult(result: unknown): EmailApplySubmitRe
     };
   }
 
-  const messages: string[] = [];
-  const validate = map.validate;
-  if (validate && typeof validate === 'object' && !Array.isArray(validate)) {
-    const v = validate as Record<string, unknown>;
-    for (const key of ['form', 'fields']) {
-      const issues = v[key];
-      if (Array.isArray(issues)) {
-        for (const issue of issues) {
-          if (issue && typeof issue === 'object') {
-            const obj = issue as Record<string, unknown>;
-            const msg = String(obj.message ?? obj.display_name ?? '').trim();
-            if (msg) messages.push(msg);
-          }
-        }
-      }
-    }
-  }
-
+  const messages = extractEhallValidationMessages(map.validate);
   const joined = messages.length > 0 ? messages.join('\n') : '提交未通过校验，请检查填写内容';
   const isAlreadyApplied =
     joined.includes('已有一个企业邮箱') || joined.includes('只能申请一个邮箱');
@@ -118,10 +101,67 @@ export function parseEmailApplySubmitResult(result: unknown): EmailApplySubmitRe
   };
 }
 
-export async function loadEmailApplyFormState(
+export interface RawEmailApplyFormState {
+  hasPermission: boolean;
+  formId: string;
+  nodeId: string;
+  actionId: string;
+  recordId: string;
+  recordType: string;
+  userInfo: Record<string, unknown>;
+  purposes: unknown[];
+  purposesLoaded: boolean;
+  accountRuleHint: string;
+  passwordRuleHint: string;
+}
+
+export interface EmailApplySubmitFormState {
+  formId?: unknown;
+  nodeId?: unknown;
+  actionId?: unknown;
+  recordId?: unknown;
+  recordType?: unknown;
+  rawDefaults?: unknown;
+  accountRuleHint?: unknown;
+  passwordRuleHint?: unknown;
+}
+
+export function validateEmailApplyInput(
+  accountPrefix: string,
+  password: string,
+): { prefix: string; error: EmailApplySubmitResult | null } {
+  const prefix = accountPrefix.trim();
+  const accountError = validateEmailAccountPrefix(prefix);
+  if (accountError) {
+    return {
+      prefix,
+      error: {
+        success: false,
+        message: accountError,
+        isAlreadyApplied: false,
+        fieldErrors: [accountError],
+      },
+    };
+  }
+  const pwdError = validateEmailPassword(password, prefix);
+  if (pwdError) {
+    return {
+      prefix,
+      error: {
+        success: false,
+        message: pwdError,
+        isAlreadyApplied: false,
+        fieldErrors: [pwdError],
+      },
+    };
+  }
+  return { prefix, error: null };
+}
+
+export async function loadRawEmailApplyFormState(
   session: SessionContext,
   forceRefresh = false,
-): Promise<Record<string, unknown>> {
+): Promise<RawEmailApplyFormState> {
   const client = createEhallClient(session);
   const authUser = await client.ensureSession(forceRefresh);
 
@@ -174,6 +214,7 @@ export async function loadEmailApplyFormState(
   }
 
   let purposes: unknown[] = [];
+  let purposesLoaded = false;
   try {
     const lookupRes = await client.rpc('/v2/cmdb/meta/lookup/page', [
       {
@@ -197,10 +238,14 @@ export async function loadEmailApplyFormState(
     ]);
     if (lookupRes && typeof lookupRes === 'object') {
       const list = (lookupRes as Record<string, unknown>).data;
-      if (Array.isArray(list)) purposes = list;
+      if (Array.isArray(list)) {
+        purposes = list;
+        purposesLoaded = true;
+      }
     }
   } catch {
     purposes = [];
+    purposesLoaded = false;
   }
 
   return {
@@ -212,30 +257,21 @@ export async function loadEmailApplyFormState(
     recordType: ciTypeId,
     userInfo: authUser,
     purposes,
+    purposesLoaded,
     accountRuleHint: DEFAULT_ACCOUNT_RULE_HINT,
     passwordRuleHint: DEFAULT_PASSWORD_RULE_HINT,
   };
 }
 
-export async function submitEmailApply(
+export async function executeEmailApplyRpcSubmit(
   session: SessionContext,
   input: {
-    formState: Record<string, unknown>;
+    formState: EmailApplySubmitFormState;
     accountPrefix: string;
     password: string;
     purposeName?: string;
   },
 ): Promise<EmailApplySubmitResult> {
-  const prefix = input.accountPrefix.trim();
-  const accountError = validateEmailAccountPrefix(prefix);
-  if (accountError) {
-    return { success: false, message: accountError, isAlreadyApplied: false, fieldErrors: [accountError] };
-  }
-  const pwdError = validateEmailPassword(input.password, prefix);
-  if (pwdError) {
-    return { success: false, message: pwdError, isAlreadyApplied: false, fieldErrors: [pwdError] };
-  }
-
   const client = createEhallClient(session);
   const fs = input.formState;
   const recordId = String(fs.recordId ?? EhallRpcClient.generateUuidV4());
@@ -252,7 +288,7 @@ export async function submitEmailApply(
     type: recordType,
     source: 'mobile',
     sqyt: input.purposeName ?? 'personal',
-    emailaccount: prefix,
+    emailaccount: input.accountPrefix,
     password: input.password,
     hunaueducn: '@hunau.edu.cn',
     stuhunaueducn: '@stu.hunau.edu.cn',
@@ -281,4 +317,43 @@ export async function submitEmailApply(
   ]);
 
   return parseEmailApplySubmitResult(result);
+}
+
+export async function loadEmailApplyFormState(
+  session: SessionContext,
+  forceRefresh = false,
+): Promise<Record<string, unknown>> {
+  const raw = await loadRawEmailApplyFormState(session, forceRefresh);
+  return {
+    hasPermission: raw.hasPermission,
+    formId: raw.formId,
+    nodeId: raw.nodeId,
+    actionId: raw.actionId,
+    recordId: raw.recordId,
+    recordType: raw.recordType,
+    userInfo: raw.userInfo,
+    purposes: raw.purposes,
+    accountRuleHint: raw.accountRuleHint,
+    passwordRuleHint: raw.passwordRuleHint,
+  };
+}
+
+export async function submitEmailApply(
+  session: SessionContext,
+  input: {
+    formState: Record<string, unknown>;
+    accountPrefix: string;
+    password: string;
+    purposeName?: string;
+  },
+): Promise<EmailApplySubmitResult> {
+  const { prefix, error } = validateEmailApplyInput(input.accountPrefix, input.password);
+  if (error) return error;
+
+  return executeEmailApplyRpcSubmit(session, {
+    formState: input.formState,
+    accountPrefix: prefix,
+    password: input.password,
+    purposeName: input.purposeName,
+  });
 }
