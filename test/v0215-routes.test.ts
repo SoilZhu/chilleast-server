@@ -3,6 +3,7 @@ import app from '../src/index';
 import { CampusCookieJar } from '../src/core/cookie-jar';
 import { sealAesGcm } from '../src/core/crypto';
 import type { SessionState } from '../src/core/session';
+import { WEBVPN_TICKET_COOKIE } from '../src/core/webvpn';
 import type { Env } from '../src/env';
 
 const TEST_ENV: Env = {
@@ -285,8 +286,14 @@ describe('v0.2.15 route integration & regression tests', () => {
     const token = await makeSessionToken();
     const fetchMock = vi.spyOn(globalThis, 'fetch');
 
-    // 1. Passport 483 -> WebVPN fallback succeeds
+    // 1. Passport 483 -> ensureWebVpnSession -> WebVPN fallback succeeds
     fetchMock.mockResolvedValueOnce(new Response('blocked', { status: 483 }));
+    fetchMock.mockResolvedValueOnce(
+      new Response('ok', {
+        status: 200,
+        headers: { 'Set-Cookie': `${WEBVPN_TICKET_COOKIE}=vpn-ticket; Path=/` },
+      }),
+    );
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ access_token: 'ds-tok' }), { status: 200 }),
     );
@@ -298,7 +305,8 @@ describe('v0.2.15 route integration & regression tests', () => {
     expect(passRes.status).toBe(200);
     const passBody = (await passRes.json()) as { data: { token: string } };
     expect(passBody.data.token).toBe('ds-tok');
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('webvpn.hunau.edu.cn');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('webvpn.hunau.edu.cn/login');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('webvpn.hunau.edu.cn/https/');
 
     // 2. Upstream 401 on conversations returns 502 instead of empty array
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'unauthorized' }), { status: 401 }));
@@ -309,5 +317,85 @@ describe('v0.2.15 route integration & regression tests', () => {
       TEST_ENV,
     );
     expect(convRes.status).toBe(502);
+  });
+
+  it('falls back to WebVPN on HTTP 483 during DeepSeek chat streaming', async () => {
+    const token = await makeSessionToken();
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    fetchMock.mockResolvedValueOnce(new Response('blocked', { status: 483 }));
+    fetchMock.mockResolvedValueOnce(
+      new Response('ok', {
+        status: 200,
+        headers: { 'Set-Cookie': `${WEBVPN_TICKET_COOKIE}=vpn-ticket; Path=/` },
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response('data: {"event":"message","answer":"你好"}\n\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      }),
+    );
+
+    const res = await app.request(
+      '/api/deepseek/chat-messages',
+      {
+        method: 'POST',
+        headers: {
+          'X-Client-Session': token,
+          'X-DeepSeek-Token': 'ds-tok',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ query: '你好' }),
+      },
+      TEST_ENV,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('"answer":"你好"');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('webvpn.hunau.edu.cn/login');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('webvpn.hunau.edu.cn/https/');
+    const retryHeaders = new Headers(fetchMock.mock.calls[2]?.[1]?.headers);
+    expect(retryHeaders.get('Origin')).toBe('https://webvpn.hunau.edu.cn');
+    expect(retryHeaders.get('Referer')).toContain('webvpn.hunau.edu.cn/https/');
+    expect(retryHeaders.get('Cookie')).toContain(`${WEBVPN_TICKET_COOKIE}=vpn-ticket`);
+  });
+
+  it('falls back to WebVPN on network error during DeepSeek chat streaming', async () => {
+    const token = await makeSessionToken();
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    fetchMock.mockRejectedValueOnce(new TypeError('network down'));
+    fetchMock.mockResolvedValueOnce(
+      new Response('ok', {
+        status: 200,
+        headers: { 'Set-Cookie': `${WEBVPN_TICKET_COOKIE}=vpn-ticket; Path=/` },
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response('data: {"event":"message","answer":"已通过WebVPN返回"}\n\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      }),
+    );
+
+    const res = await app.request(
+      '/api/ai/deepseek/chat-messages',
+      {
+        method: 'POST',
+        headers: {
+          'X-Client-Session': token,
+          'X-DeepSeek-Token': 'ds-tok',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ query: '测试网络回退' }),
+      },
+      TEST_ENV,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('已通过WebVPN返回');
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain('webvpn.hunau.edu.cn/login');
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('webvpn.hunau.edu.cn/https/');
   });
 });
