@@ -5,11 +5,22 @@ import { WebVpnUrlCodec } from '../src/core/webvpn';
 import { parseStudentProfileData } from '../src/domains/academic/parser';
 import { parseCampusBusSnapshot } from '../src/domains/campus-bus/gateway';
 import {
+  EMAIL_APPLY_DEFAULT_ACTION_ID,
+  EMAIL_APPLY_DEFAULT_CI_TYPE_ID,
+  EMAIL_APPLY_DEFAULT_FORM_ID,
+  EMAIL_APPLY_DEFAULT_NODE_ID,
+  EMAIL_APPLY_PURPOSE_LOOKUP_TYPE_ID,
+  EMAIL_APPLY_SERVICE_CATALOG_ID,
   parseEmailApplySubmitResult,
   validateEmailAccountPrefix,
   validateEmailPassword,
 } from '../src/domains/ehall/email-apply';
-import { parseIconAttachment } from '../src/domains/ehall/gateway';
+import {
+  extractEhallValidationMessages,
+  parseEhallSubmitResult,
+  parseIconAttachment,
+} from '../src/domains/ehall/gateway';
+import * as emailApplyGateway from '../src/domains/email-apply/gateway';
 import {
   parseJwxtAjaxOptions,
   parseJwxtGradeQueryOptions,
@@ -252,5 +263,55 @@ describe('Ehall & Email Apply helpers', () => {
         validate: { form: [{ message: '您已有一个企业邮箱' }] },
       }).isAlreadyApplied,
     ).toBe(true);
+  });
+
+  it('shares validation parsing between parseEhallSubmitResult and parseEmailApplySubmitResult', () => {
+    const validate = {
+      form: [{ message: '表单校验失败' }, { display_name: '仅含名称的表单错误' }],
+      fields: [{ message: '  邮箱账号不可用  ' }, { display_name: '密码字段' }, { message: '   ' }],
+    };
+    const expectedErrors = ['表单校验失败', '仅含名称的表单错误', '邮箱账号不可用', '密码字段'];
+
+    expect(extractEhallValidationMessages(validate)).toEqual(expectedErrors);
+    expect(extractEhallValidationMessages(null)).toEqual([]);
+    expect(extractEhallValidationMessages([])).toEqual([]);
+
+    const ehallRes = parseEhallSubmitResult({ state: false, validate });
+    const emailRes = parseEmailApplySubmitResult({ state: false, validate });
+    expect(ehallRes).toEqual({
+      success: false,
+      message: expectedErrors.join('\n'),
+      fieldErrors: expectedErrors,
+    });
+    expect(emailRes).toEqual({
+      success: false,
+      message: expectedErrors.join('\n'),
+      isAlreadyApplied: false,
+      fieldErrors: expectedErrors,
+    });
+
+    expect(parseEhallSubmitResult({ state: false, validate: {} })).toEqual({
+      success: false,
+      message: '提交未通过校验，请检查填写内容',
+      fieldErrors: [],
+    });
+    expect(parseEmailApplySubmitResult({ state: false, validate: {} })).toEqual({
+      success: false,
+      message: '提交未通过校验，请检查填写内容',
+      isAlreadyApplied: false,
+      fieldErrors: [],
+    });
+  });
+
+  it('re-exports canonical email-apply constants, validators, and parser from email-apply gateway', () => {
+    expect(emailApplyGateway.EMAIL_APPLY_SERVICE_CATALOG_ID).toBe(EMAIL_APPLY_SERVICE_CATALOG_ID);
+    expect(emailApplyGateway.EMAIL_APPLY_DEFAULT_FORM_ID).toBe(EMAIL_APPLY_DEFAULT_FORM_ID);
+    expect(emailApplyGateway.EMAIL_APPLY_DEFAULT_NODE_ID).toBe(EMAIL_APPLY_DEFAULT_NODE_ID);
+    expect(emailApplyGateway.EMAIL_APPLY_DEFAULT_ACTION_ID).toBe(EMAIL_APPLY_DEFAULT_ACTION_ID);
+    expect(emailApplyGateway.EMAIL_APPLY_DEFAULT_CI_TYPE_ID).toBe(EMAIL_APPLY_DEFAULT_CI_TYPE_ID);
+    expect(emailApplyGateway.EMAIL_APPLY_PURPOSE_LOOKUP_TYPE_ID).toBe(EMAIL_APPLY_PURPOSE_LOOKUP_TYPE_ID);
+    expect(emailApplyGateway.validateEmailAccountPrefix).toBe(validateEmailAccountPrefix);
+    expect(emailApplyGateway.validateEmailPassword).toBe(validateEmailPassword);
+    expect(emailApplyGateway.parseEmailApplySubmitResult).toBe(parseEmailApplySubmitResult);
   });
 });

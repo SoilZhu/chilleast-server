@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sealAesGcm } from '../src/core/crypto';
+import type { SessionState } from '../src/core/session';
 import { WebVpnUrlCodec } from '../src/core/webvpn';
 import {
   parseDeepSeekConversation,
@@ -293,5 +295,291 @@ describe('New route auth guards', () => {
       expect(json.ok).toBe(false);
       expect(json.error.code).toBe('unauthorized');
     }
+  });
+});
+
+describe('EmailApply consolidated route contracts', () => {
+  const env = {
+    SERVICE_NAME: 'chilleast-server-test',
+    SESSION_KEY: 'test-session-key-must-be-at-least-32-chars!!',
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function makeToken(): Promise<string> {
+    const state: SessionState = {
+      v: 1,
+      identity: { username: '202400000001', realName: '张三', userId: 'u-1' },
+      cookies: [],
+      issuedAt: Date.now(),
+    };
+    return sealAesGcm(JSON.stringify(state), env.SESSION_KEY);
+  }
+
+  function mockEmailApplyRpcs(options?: {
+    failPurposes?: boolean;
+    submitResult?: Record<string, unknown>;
+    onSubmitPayload?: (params: unknown) => void;
+  }) {
+    const authUser = {
+      id: 'u-1',
+      display_name: '张三',
+      account: '202400000001',
+      department: { id: 'dept-1', display_name: '信息学院' },
+      mobile_phone: '13800000000',
+      user_type: { display_name: '本科生' },
+    };
+
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { method: string; params?: unknown };
+      switch (payload.method) {
+        case '/v2/login/isAuthenticated':
+          return new Response(JSON.stringify({ result: authUser }), { status: 200 });
+        case '/v2/workorder/serviceitem/card/havePower':
+          return new Response(JSON.stringify({ result: true }), { status: 200 });
+        case '/v2/workorder/orderConfig/getNodeByServiceCatalog':
+          return new Response(JSON.stringify({ result: 'node-custom' }), { status: 200 });
+        case '/v2/workorder/view/form/getNotRelationOrderForm':
+          return new Response(
+            JSON.stringify({ result: [{ widgetId: 'form-custom', ci_type: { id: 'ci-custom' } }] }),
+            { status: 200 },
+          );
+        case '/v2/workorder/action/list':
+          return new Response(
+            JSON.stringify({ result: [{ id: 'act-submit', display_name: '提交' }] }),
+            { status: 200 },
+          );
+        case '/v2/cmdb/meta/lookup/page':
+          if (options?.failPurposes) {
+            return new Response(JSON.stringify({ error: { message: 'lookup unavailable' } }), { status: 200 });
+          }
+          return new Response(
+            JSON.stringify({
+              result: {
+                data: [
+                  { id: 'p-1', name: 'personal', display_name: '个人使用' },
+                  { id: 'p-2', name: 'lab', display_name: '实验室' },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        case '/v2/workorder/formRule/execute':
+          return new Response(JSON.stringify({ result: {} }), { status: 200 });
+        case '/v2/workorder/action/executeWithValidate':
+          options?.onSubmitPayload?.(payload.params);
+          return new Response(
+            JSON.stringify({ result: options?.submitResult ?? { state: true } }),
+            { status: 200 },
+          );
+        default:
+          return new Response(JSON.stringify({ result: null }), { status: 200 });
+      }
+    });
+  }
+
+  it('preserves distinct form response shapes for /api/ehall/email-apply/form and /api/email-apply/form', async () => {
+    const token = await makeToken();
+    mockEmailApplyRpcs();
+
+    const ehallRes = await app.request(
+      '/api/ehall/email-apply/form',
+      { headers: { 'X-Client-Session': token } },
+      env,
+    );
+    expect(ehallRes.status).toBe(200);
+    const ehallBody = (await ehallRes.json()) as {
+      ok: boolean;
+      data: Record<string, unknown>;
+    };
+    expect(ehallBody.ok).toBe(true);
+    expect(ehallBody.data).toMatchObject({
+      hasPermission: true,
+      formId: 'form-custom',
+      nodeId: 'node-custom',
+      actionId: 'act-submit',
+      recordType: 'ci-custom',
+      userInfo: { id: 'u-1', display_name: '张三' },
+      purposes: [
+        { id: 'p-1', name: 'personal', display_name: '个人使用' },
+        { id: 'p-2', name: 'lab', display_name: '实验室' },
+      ],
+    });
+    expect('rawDefaults' in ehallBody.data).toBe(false);
+    expect('purposesLoaded' in ehallBody.data).toBe(false);
+
+    for (const path of ['/api/email-apply/form', '/api/campus/email-apply/form']) {
+      const legacyRes = await app.request(
+        path,
+        { headers: { 'X-Client-Session': token } },
+        env,
+      );
+      expect(legacyRes.status, path).toBe(200);
+      const legacyBody = (await legacyRes.json()) as {
+        ok: boolean;
+        data: {
+          hasPermission: boolean;
+          formId: string;
+          nodeId: string;
+          actionId: string;
+          recordType: string;
+          userInfo: Record<string, unknown>;
+          purposes: Array<Record<string, unknown>>;
+          rawDefaults: Record<string, unknown>;
+        };
+      };
+      expect(legacyBody.ok).toBe(true);
+      expect(legacyBody.data.userInfo).toEqual({
+        userId: 'u-1',
+        name: '张三',
+        studentId: '202400000001',
+        departmentId: 'dept-1',
+        departmentName: '信息学院',
+        mobilePhone: '13800000000',
+        isStudent: true,
+        emailDomain: '@stu.hunau.edu.cn',
+      });
+      expect(legacyBody.data.purposes).toEqual([
+        { id: 'p-1', name: 'personal', displayName: '个人使用' },
+        { id: 'p-2', name: 'lab', displayName: '实验室' },
+      ]);
+      expect(legacyBody.data.rawDefaults).toMatchObject({
+        type: 'ci-custom',
+        apply_user: 'u-1',
+        xm: '张三',
+        xgh: '202400000001',
+        bumen: 'dept-1',
+        sqyt: 'personal',
+      });
+    }
+  });
+
+  it('preserves fallback personal purpose when lookup/page fails on /api/email-apply/form', async () => {
+    const token = await makeToken();
+    mockEmailApplyRpcs({ failPurposes: true });
+
+    const legacyRes = await app.request(
+      '/api/email-apply/form',
+      { headers: { 'X-Client-Session': token } },
+      env,
+    );
+    expect(legacyRes.status).toBe(200);
+    const legacyBody = (await legacyRes.json()) as {
+      data: { purposes: Array<{ id: string; name: string; displayName: string }> };
+    };
+    expect(legacyBody.data.purposes).toEqual([
+      {
+        id: 'de643ed2-6429-11ea-8858-43632a46d9e5',
+        name: 'personal',
+        displayName: '个人使用',
+      },
+    ]);
+
+    const ehallRes = await app.request(
+      '/api/ehall/email-apply/form',
+      { headers: { 'X-Client-Session': token } },
+      env,
+    );
+    expect(ehallRes.status).toBe(200);
+    const ehallBody = (await ehallRes.json()) as { data: { purposes: unknown[] } };
+    expect(ehallBody.data.purposes).toEqual([]);
+  });
+
+  it('rejects missing formState on /api/ehall/email-apply/submit but auto-loads it on /api/email-apply/submit', async () => {
+    const token = await makeToken();
+    let capturedSubmitParams: unknown = null;
+    mockEmailApplyRpcs({
+      onSubmitPayload: (params) => {
+        capturedSubmitParams = params;
+      },
+    });
+
+    const missingFormRes = await app.request(
+      '/api/ehall/email-apply/submit',
+      {
+        method: 'POST',
+        headers: { 'X-Client-Session': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountPrefix: 'alice_01', password: 'Str0ngPwd!' }),
+      },
+      env,
+    );
+    expect(missingFormRes.status).toBe(400);
+
+    const autoLoadRes = await app.request(
+      '/api/email-apply/submit',
+      {
+        method: 'POST',
+        headers: { 'X-Client-Session': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountPrefix: 'alice_01', password: 'Str0ngPwd!', purposeName: 'lab' }),
+      },
+      env,
+    );
+    expect(autoLoadRes.status).toBe(200);
+    const autoLoadBody = (await autoLoadRes.json()) as {
+      ok: boolean;
+      data: { success: boolean; isAlreadyApplied: boolean };
+    };
+    expect(autoLoadBody.ok).toBe(true);
+    expect(autoLoadBody.data.success).toBe(true);
+    const submitTuple = capturedSubmitParams as [string, [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>], string[]];
+    expect(submitTuple[0]).toBe('act-submit');
+    expect(submitTuple[1][1]).toMatchObject({
+      emailaccount: 'alice_01',
+      sqyt: 'lab',
+      xm: '张三',
+      xgh: '202400000001',
+    });
+  });
+
+  it('uses EhallRpcClient 401 retry behavior on /api/email-apply/form', async () => {
+    const token = await makeToken();
+    let havePowerAttempts = 0;
+    let loginRelaxCalls = 0;
+    const authUser = { id: 'u-1', display_name: '张三', account: '202400000001' };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('oauth') || !init?.body) {
+        return new Response('', {
+          status: 302,
+          headers: { location: 'https://ehall.hunau.edu.cn/mobile/index.html?code=oauth-code-1&state=128516' },
+        });
+      }
+      const payload = JSON.parse(String(init.body)) as { method: string };
+      switch (payload.method) {
+        case '/v2/login/isAuthenticated':
+          return new Response(JSON.stringify({ result: authUser }), { status: 200 });
+        case '/v2/mobile/access/userInfo/loginRelax':
+          loginRelaxCalls++;
+          return new Response(JSON.stringify({ result: authUser }), { status: 200 });
+        case '/v2/workorder/serviceitem/card/havePower':
+          havePowerAttempts++;
+          if (havePowerAttempts === 1) {
+            return new Response('Unauthorized', { status: 401 });
+          }
+          return new Response(JSON.stringify({ result: true }), { status: 200 });
+        case '/v2/workorder/orderConfig/getNodeByServiceCatalog':
+          return new Response(JSON.stringify({ result: 'node-1' }), { status: 200 });
+        case '/v2/workorder/view/form/getNotRelationOrderForm':
+          return new Response(JSON.stringify({ result: [{ widgetId: 'form-1', ci_type: 'ci-1' }] }), { status: 200 });
+        case '/v2/workorder/action/list':
+          return new Response(JSON.stringify({ result: [{ id: 'act-1', display_name: '提交' }] }), { status: 200 });
+        case '/v2/cmdb/meta/lookup/page':
+          return new Response(JSON.stringify({ result: { data: [] } }), { status: 200 });
+        default:
+          return new Response(JSON.stringify({ result: null }), { status: 200 });
+      }
+    });
+
+    const res = await app.request(
+      '/api/email-apply/form',
+      { headers: { 'X-Client-Session': token } },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(havePowerAttempts).toBe(2);
+    expect(loginRelaxCalls).toBe(1);
   });
 });
