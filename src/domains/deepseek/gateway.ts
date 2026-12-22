@@ -194,7 +194,7 @@ export async function fetchDeepSeekToken(session: SessionContext): Promise<strin
 
 async function resolveAuthHeaders(
   session: SessionContext,
-  providedToken?: string,
+  providedToken?: string | null,
 ): Promise<Record<string, string>> {
   const token = providedToken?.trim() || (await fetchDeepSeekToken(session));
   return {
@@ -207,7 +207,7 @@ async function resolveAuthHeaders(
 
 export async function fetchDeepSeekSiteInfo(
   session: SessionContext,
-  token?: string,
+  token?: string | null,
 ): Promise<DeepSeekSiteInfo> {
   const headers = await resolveAuthHeaders(session, token);
   let title = '湖南农业大学 DeepSeek';
@@ -242,59 +242,105 @@ export async function fetchDeepSeekSiteInfo(
   return { title, openingStatement, retrieverResourceEnabled };
 }
 
-async function fetchConversationPage(
+async function fetchConversationPageRaw(
   session: SessionContext,
   headers: Record<string, string>,
   limit: number,
   pinned: boolean,
-): Promise<DeepSeekConversation[]> {
+  checkStatus = false,
+): Promise<Record<string, unknown>[]> {
   const url = new URL(`${BASE_URL}/api/conversations`);
   url.searchParams.set('limit', String(limit));
   url.searchParams.set('pinned', String(pinned));
   const res = await requestWithWebVpn(session, 'GET', url, { headers });
+  if (checkStatus && res.statusCode >= 400) {
+    throw new CampusError(
+      pinned ? `获取置顶会话列表失败 (HTTP ${res.statusCode})` : `获取会话列表失败 (HTTP ${res.statusCode})`,
+      502,
+      'deepseek_error',
+    );
+  }
   const map = asMap(res.body);
   if (!Array.isArray(map.data)) return [];
-  return map.data
-    .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
-    .map((e) => parseDeepSeekConversation(e, pinned));
+  return map.data.filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'));
 }
 
 export async function listDeepSeekConversations(
   session: SessionContext,
   limit = 100,
-  token?: string,
+  token?: string | null,
 ): Promise<DeepSeekConversation[]> {
   const headers = await resolveAuthHeaders(session, token);
   const [pinned, normal] = await Promise.all([
-    fetchConversationPage(session, headers, limit, true),
-    fetchConversationPage(session, headers, limit, false),
+    fetchConversationPageRaw(session, headers, limit, true, false),
+    fetchConversationPageRaw(session, headers, limit, false, false),
   ]);
-  return [...pinned, ...normal];
+  return [
+    ...pinned.map((e) => parseDeepSeekConversation(e, true)),
+    ...normal.map((e) => parseDeepSeekConversation(e, false)),
+  ];
 }
 
-export async function listDeepSeekMessages(
+export async function listRawDeepSeekConversations(
+  session: SessionContext,
+  limit = 100,
+  token?: string | null,
+): Promise<Record<string, unknown>[]> {
+  const headers = await resolveAuthHeaders(session, token);
+  const [pinned, normal] = await Promise.all([
+    fetchConversationPageRaw(session, headers, limit, true, true),
+    fetchConversationPageRaw(session, headers, limit, false, true),
+  ]);
+  return [
+    ...pinned.map((e) => ({ ...e, pinned: true })),
+    ...normal.map((e) => ({ ...e, pinned: false })),
+  ];
+}
+
+async function fetchMessagesRaw(
   session: SessionContext,
   options: { conversationId: string; limit?: number; lastId?: string },
-  token?: string,
-): Promise<DeepSeekMessage[]> {
+  token?: string | null,
+  checkStatus = false,
+): Promise<unknown[]> {
   const headers = await resolveAuthHeaders(session, token);
   const url = new URL(`${BASE_URL}/api/messages`);
   url.searchParams.set('conversation_id', options.conversationId);
   url.searchParams.set('limit', String(options.limit ?? 20));
   url.searchParams.set('last_id', options.lastId ?? '');
   const res = await requestWithWebVpn(session, 'GET', url, { headers });
+  if (checkStatus && res.statusCode >= 400) {
+    throw new CampusError(`获取消息记录失败 (HTTP ${res.statusCode})`, 502, 'deepseek_error');
+  }
   const map = asMap(res.body);
-  if (!Array.isArray(map.data)) return [];
-  return map.data
+  return Array.isArray(map.data) ? map.data : [];
+}
+
+export async function listDeepSeekMessages(
+  session: SessionContext,
+  options: { conversationId: string; limit?: number; lastId?: string },
+  token?: string | null,
+): Promise<DeepSeekMessage[]> {
+  const raw = await fetchMessagesRaw(session, options, token, false);
+  return raw
     .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
     .map((e) => parseDeepSeekMessage(e));
 }
 
-export async function renameDeepSeekConversation(
+export async function listRawDeepSeekMessages(
+  session: SessionContext,
+  options: { conversationId: string; limit?: number; lastId?: string },
+  token?: string | null,
+): Promise<unknown[]> {
+  return fetchMessagesRaw(session, options, token, true);
+}
+
+async function renameConversationRaw(
   session: SessionContext,
   options: { conversationId: string; name: string },
-  token?: string,
-): Promise<DeepSeekConversation> {
+  token?: string | null,
+  checkStatus = false,
+): Promise<Record<string, unknown>> {
   const headers = await resolveAuthHeaders(session, token);
   const res = await requestWithWebVpn(
     session,
@@ -308,7 +354,26 @@ export async function renameDeepSeekConversation(
       }),
     },
   );
-  return parseDeepSeekConversation(asMap(res.body));
+  if (checkStatus && res.statusCode >= 400) {
+    throw new CampusError(`重命名会话失败 (HTTP ${res.statusCode})`, 502, 'deepseek_error');
+  }
+  return asMap(res.body);
+}
+
+export async function renameDeepSeekConversation(
+  session: SessionContext,
+  options: { conversationId: string; name: string },
+  token?: string | null,
+): Promise<DeepSeekConversation> {
+  return parseDeepSeekConversation(await renameConversationRaw(session, options, token, false));
+}
+
+export async function renameRawDeepSeekConversation(
+  session: SessionContext,
+  options: { conversationId: string; name: string },
+  token?: string | null,
+): Promise<Record<string, unknown>> {
+  return renameConversationRaw(session, options, token, true);
 }
 
 export async function streamDeepSeekChat(
@@ -318,7 +383,7 @@ export async function streamDeepSeekChat(
     conversationId?: string;
     parentMessageId?: string | null;
   },
-  token?: string,
+  token?: string | null,
 ): Promise<Response> {
   const headers = await resolveAuthHeaders(session, token);
   const body = JSON.stringify({
@@ -349,28 +414,29 @@ export async function streamDeepSeekChat(
     });
   };
 
+  const fetchViaWebVpn = async (): Promise<Response | null> => {
+    if (!(await ensureWebVpnSession(session.http))) return null;
+    const encoded = defaultWebVpnCodec.encode(target);
+    const encodedOrigin = defaultWebVpnCodec.encode(new URL(BASE_URL));
+    return fetchDirect(encoded, {
+      Origin: encodedOrigin.origin,
+      Referer: defaultWebVpnCodec.encode(new URL(`${BASE_URL}/chat/${APP_CODE}`)).toString(),
+    });
+  };
+
   let upstream: Response;
+  let triedWebVpn = false;
   try {
     upstream = await fetchDirect(target);
-    if (upstream.status === 483 && (await ensureWebVpnSession(session.http))) {
-      const encoded = defaultWebVpnCodec.encode(target);
-      const encodedOrigin = defaultWebVpnCodec.encode(new URL(BASE_URL));
-      upstream = await fetchDirect(encoded, {
-        Origin: encodedOrigin.origin,
-        Referer: defaultWebVpnCodec.encode(new URL(`${BASE_URL}/chat/${APP_CODE}`)).toString(),
-      });
-    }
   } catch (err) {
-    if (await ensureWebVpnSession(session.http)) {
-      const encoded = defaultWebVpnCodec.encode(target);
-      const encodedOrigin = defaultWebVpnCodec.encode(new URL(BASE_URL));
-      upstream = await fetchDirect(encoded, {
-        Origin: encodedOrigin.origin,
-        Referer: defaultWebVpnCodec.encode(new URL(`${BASE_URL}/chat/${APP_CODE}`)).toString(),
-      });
-    } else {
-      throw err;
-    }
+    triedWebVpn = true;
+    const fallback = await fetchViaWebVpn();
+    if (!fallback) throw err;
+    upstream = fallback;
+  }
+
+  if (!triedWebVpn && upstream.status === 483) {
+    upstream = (await fetchViaWebVpn()) ?? upstream;
   }
 
   const responseHeaders = new Headers();
@@ -382,15 +448,39 @@ export async function streamDeepSeekChat(
   });
 }
 
+async function postStopDeepSeekMessage(
+  session: SessionContext,
+  taskId: string,
+  token?: string | null,
+  checkStatus = false,
+): Promise<{ stopped: boolean }> {
+  const trimmed = taskId.trim();
+  if (!trimmed) return { stopped: false };
+  const headers = await resolveAuthHeaders(session, token);
+  const res = await requestWithWebVpn(
+    session,
+    'POST',
+    `${BASE_URL}/api/chat-messages/${encodeURIComponent(trimmed)}/stop`,
+    { headers },
+  );
+  if (checkStatus && res.statusCode >= 400) {
+    throw new CampusError(`停止生成失败 (HTTP ${res.statusCode})`, 502, 'deepseek_error');
+  }
+  return { stopped: true };
+}
+
 export async function stopDeepSeekMessage(
   session: SessionContext,
   taskId: string,
-  token?: string,
+  token?: string | null,
 ): Promise<void> {
-  const trimmed = taskId.trim();
-  if (!trimmed) return;
-  const headers = await resolveAuthHeaders(session, token);
-  await requestWithWebVpn(session, 'POST', `${BASE_URL}/api/chat-messages/${encodeURIComponent(trimmed)}/stop`, {
-    headers,
-  });
+  await postStopDeepSeekMessage(session, taskId, token, false);
+}
+
+export async function stopRawDeepSeekMessage(
+  session: SessionContext,
+  taskId: string,
+  token?: string | null,
+): Promise<{ stopped: boolean }> {
+  return postStopDeepSeekMessage(session, taskId, token, true);
 }
