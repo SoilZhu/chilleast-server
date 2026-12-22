@@ -84,12 +84,6 @@ export function parseLevelNames(resData: Record<string, unknown>, type: number):
   return result;
 }
 
-export function normalizeSeatNum(seatNum: string): string {
-  const value = seatNum.trim();
-  const parsed = Number.parseInt(value, 10);
-  return Number.isNaN(parsed) || String(parsed) !== value.replace(/^0+/, '') ? value : String(parsed);
-}
-
 // ============================================================================
 // OPAC Book Search Parser
 // ============================================================================

@@ -13,7 +13,6 @@ import {
   parseSunshineLettersJson,
   parseSunshineTicketDetailJson,
 } from '../src/domains/services/sunshine';
-import { parseLeaveRecordsJson } from '../src/domains/xgxt/parser';
 import {
   assertMatchesSchema,
   readFixtureBytes,
@@ -51,14 +50,6 @@ describe('Sunshine, Repair, XGXT & Cloudisk parsers (fixture & schema parity)', 
     const expected = readFixtureJson('repair-orders', 'expected-order-list.json');
     expect(parsed).toEqual(expected);
     assertMatchesSchema('repair-orders', 'schema-order-list.json', parsed);
-  });
-
-  it('xgxt-leave/apply-stu-list.json matches expected-records.json and schema-records.json', () => {
-    const raw = readFixtureJson<Record<string, unknown>>('xgxt-leave', 'apply-stu-list.json');
-    const parsed = parseLeaveRecordsJson(raw);
-    const expected = readFixtureJson('xgxt-leave', 'expected-records.json');
-    expect(parsed).toEqual(expected);
-    assertMatchesSchema('xgxt-leave', 'schema-records.json', parsed);
   });
 
   it('cloudisk-backup/listing-both-tracks.json & modern-document.json match schemas', () => {

@@ -36,21 +36,9 @@ export class SessionExpiredError extends CampusError {
   }
 }
 
-export class AuthorizationError extends CampusError {
-  constructor(message = 'Unauthorized', code = 'unauthorized', cause?: unknown) {
-    super(message, 401, code, cause);
-  }
-}
-
 export class NotFoundError extends CampusError {
   constructor(message = 'Not found', code = 'not_found') {
     super(message, 404, code);
-  }
-}
-
-export class PayloadTooLargeError extends CampusError {
-  constructor(message = 'Payload too large', code = 'payload_too_large') {
-    super(message, 413, code);
   }
 }
 
