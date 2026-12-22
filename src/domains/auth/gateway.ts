@@ -274,24 +274,6 @@ export async function loginWithCredentials(
   };
 }
 
-export async function verifySsoSession(client: CampusHttpClient): Promise<boolean> {
-  try {
-    const userInfoUrl = new URL(CampusEndpoints.ssoUserInfoUrl);
-    const res = await client.get(userInfoUrl, {
-      referer: CampusEndpoints.ssoMainPage,
-      followRedirects: false,
-      headers: { Accept: 'application/json' },
-    });
-    if (res.statusCode !== 200 || res.finalUri.toString() !== userInfoUrl.toString()) {
-      return false;
-    }
-    const parsed = JSON.parse(res.body) as { ok?: boolean; data?: { userId?: string | number } };
-    return Boolean(parsed?.ok && parsed.data?.userId);
-  } catch {
-    return false;
-  }
-}
-
 export async function exchangeCasTicket(
   client: CampusHttpClient,
   opts: {

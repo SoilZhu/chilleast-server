@@ -30,26 +30,6 @@ export interface DeepSeekMessage {
   error: string | null;
 }
 
-export type DeepSeekStreamEventType =
-  | 'workflowStarted'
-  | 'nodeStarted'
-  | 'nodeFinished'
-  | 'messageDelta'
-  | 'workflowFinished'
-  | 'messageEnd'
-  | 'error'
-  | 'other';
-
-export interface DeepSeekStreamEvent {
-  type: DeepSeekStreamEventType;
-  conversationId: string;
-  messageId: string;
-  taskId: string;
-  answerDelta: string;
-  errorMessage: string | null;
-  rawEvent: string;
-}
-
 const BASE_URL = CampusEndpoints.deepseekBaseUrl;
 const APP_CODE = CampusEndpoints.deepseekAppCode;
 
@@ -99,64 +79,6 @@ export function parseDeepSeekMessage(json: Record<string, unknown>): DeepSeekMes
     createdAt: asInt(json.created_at),
     status: String(json.status ?? 'normal'),
     error: json.error != null ? String(json.error) : null,
-  };
-}
-
-export function parseDeepSeekSseLine(rawLine: string): DeepSeekStreamEvent | null {
-  const line = rawLine.trim();
-  if (!line || !line.startsWith('data:')) return null;
-  const payload = line.slice(5).trim();
-  if (!payload || payload === '[DONE]') return null;
-
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
-    return null;
-  }
-  const map = decoded as Record<string, unknown>;
-  const rawEvent = String(map.event ?? '');
-  const convId = String(map.conversation_id ?? '');
-  const msgId = String(map.message_id ?? map.id ?? '');
-  const taskId = String(map.task_id ?? '');
-
-  let type: DeepSeekStreamEventType = 'other';
-  switch (rawEvent) {
-    case 'workflow_started':
-      type = 'workflowStarted';
-      break;
-    case 'node_started':
-      type = 'nodeStarted';
-      break;
-    case 'node_finished':
-      type = 'nodeFinished';
-      break;
-    case 'message':
-    case 'agent_message':
-      type = 'messageDelta';
-      break;
-    case 'workflow_finished':
-      type = 'workflowFinished';
-      break;
-    case 'message_end':
-      type = 'messageEnd';
-      break;
-    case 'error':
-      type = 'error';
-      break;
-  }
-
-  return {
-    type,
-    conversationId: convId,
-    messageId: msgId,
-    taskId,
-    answerDelta: type === 'messageDelta' ? String(map.answer ?? '') : '',
-    errorMessage: type === 'error' ? String(map.message ?? '对话请求失败') : null,
-    rawEvent,
   };
 }
 

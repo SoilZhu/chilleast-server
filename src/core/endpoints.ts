@@ -4,20 +4,15 @@ export const CampusEndpoints = {
   ssoLoginUrl: 'https://sso.hunau.edu.cn/cas/login',
   ssoMainPage: 'https://sso.hunau.edu.cn/portal/main.html',
   ssoUserInfoUrl: 'https://sso.hunau.edu.cn/portal/user/fetchCurrentUserInfo',
-  ssoPortalCasLoginUrl: 'https://sso.hunau.edu.cn/portal/auth/casLogin',
 
   webvpnBaseUrl: 'https://webvpn.hunau.edu.cn',
   webvpnLoginUrl: 'https://webvpn.hunau.edu.cn/login?cas_login=true',
 
   portalBaseUrl: 'https://portal.hunau.edu.cn',
-  portalLoginUrl: 'https://portal.hunau.edu.cn/login',
-  portalIndexUrl: 'https://portal.hunau.edu.cn/index',
-  portalWorkspaceUrl: 'https://portal.hunau.edu.cn/fusion/workspace',
 
   // Chaoxing Passport
   chaoxingPassportHost: 'passport2.chaoxing.com',
   chaoxingPassportApiHost: 'passport2-api.chaoxing.com',
-  chaoxingAuthBaseUrl: 'https://auth.chaoxing.com',
 
   // Subsystems
   xgxtBaseUrl: 'https://xgxt.hunau.edu.cn',
@@ -48,10 +43,7 @@ export const CampusEndpoints = {
   deepseekAppCode: '8y4GujZpuEo3A2bX',
 
   // Qiangzhi PC Academic System (JWXT)
-  jwxtBaseUrl: 'http://jwxt.hunau.edu.cn',
   jwxtJsxsdBaseUrl: 'http://jwxt.hunau.edu.cn/jsxsd',
-  jwxtSsoUrl: 'http://jwxt.hunau.edu.cn/jsxsd/sso.jsp',
-  jwxtMainUrl: 'http://jwxt.hunau.edu.cn/jsxsd/framework/xsMainV.jsp',
 
   defaultUpgradeInsecureHosts: [
     'portal.hunau.edu.cn',

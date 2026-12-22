@@ -1,4 +1,4 @@
-import { base64ToBytes, computeRelaxStamp, md5Hex } from '../../core/crypto';
+import { base64ToBytes, computeRelaxStamp } from '../../core/crypto';
 import { CampusEndpoints } from '../../core/endpoints';
 import { CampusError, NetworkFailureError, SessionExpiredError, UpstreamChangedError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
@@ -128,12 +128,6 @@ export function parseRepairOrdersResponse(json: Record<string, unknown>): { orde
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map(parseRepairOrderItem),
   };
-}
-
-export function computeRepairStamp(body: string, nowMs = Date.now()): string {
-  const hexTs = nowMs.toString(16);
-  const sig = md5Hex(`jsonrpc: ${body}`);
-  return `${sig}${hexTs}`;
 }
 
 export interface RepairChoice {

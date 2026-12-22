@@ -3,9 +3,6 @@ import { CampusError } from '../../core/errors';
 import type { SessionContext } from '../../core/session';
 
 export const EHALL_WORK_ORDER_TYPE_ID = '37ea4a70-af77-4c1a-9422-7582afc0de41';
-export const EHALL_ROOT_DEPARTMENT_ID = 'c6457916-26b6-4318-bb27-57f8f77ab80e';
-export const EHALL_EMAIL_APPLY_CATALOG_ID = '8431e774-642a-11ea-885f-93c5bc182ae4';
-export const EHALL_UNDERGRADUATE_LEAVE_CATALOG_ID = '6854e782-e24e-11ec-803c-f7395cb47cfc';
 
 export type EhallOrderStatus = 'ongoing' | 'finished' | 'draft';
 

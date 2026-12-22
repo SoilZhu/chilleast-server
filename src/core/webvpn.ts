@@ -5,8 +5,6 @@ import type { SessionContext } from './session';
 
 export const WEBVPN_TICKET_COOKIE = 'wengine_vpn_ticketwebvpn_hunau_edu_cn';
 
-export type CampusProxyMode = 'auto' | 'direct' | 'webvpn';
-
 const ENCODED_PATH_PATTERN = /^\/(https?)(?:-(\d+))?\/([0-9a-fA-F]{32,})(\/.*)?$/;
 
 function bytesToHex(bytes: Uint8Array): string {

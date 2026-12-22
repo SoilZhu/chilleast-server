@@ -3,7 +3,6 @@ import { WebVpnUrlCodec } from '../src/core/webvpn';
 import {
   parseDeepSeekConversation,
   parseDeepSeekMessage,
-  parseDeepSeekSseLine,
 } from '../src/domains/deepseek/gateway';
 import {
   parseEmailApplySubmitResult,
@@ -227,38 +226,8 @@ describe('EmailApply validators & parser (v0.2.9)', () => {
   });
 });
 
-describe('DeepSeek SSE & models (v0.2.9)', () => {
-  it('parses SSE lines and models', () => {
-    expect(parseDeepSeekSseLine('')).toBeNull();
-    expect(parseDeepSeekSseLine('event: ping')).toBeNull();
-    expect(parseDeepSeekSseLine('data: [DONE]')).toBeNull();
-
-    const started = parseDeepSeekSseLine(
-      `data: ${JSON.stringify({ event: 'workflow_started', conversation_id: 'conv-1', message_id: 'msg-1', task_id: 'task-1' })}`,
-    );
-    expect(started).toMatchObject({
-      type: 'workflowStarted',
-      conversationId: 'conv-1',
-      messageId: 'msg-1',
-      taskId: 'task-1',
-    });
-
-    const delta = parseDeepSeekSseLine(
-      `data: ${JSON.stringify({ event: 'message', conversation_id: 'conv-1', message_id: 'msg-1', answer: '你好！' })}`,
-    );
-    expect(delta).toMatchObject({
-      type: 'messageDelta',
-      answerDelta: '你好！',
-    });
-
-    const errEv = parseDeepSeekSseLine(
-      `data: ${JSON.stringify({ event: 'error', message: 'rate limited' })}`,
-    );
-    expect(errEv).toMatchObject({
-      type: 'error',
-      errorMessage: 'rate limited',
-    });
-
+describe('DeepSeek models (v0.2.9)', () => {
+  it('parses conversation and message models', () => {
     const conv = parseDeepSeekConversation({ id: 'c-1', name: '你好', created_at: 1700000000, updated_at: 1700000100 });
     expect(conv).toMatchObject({ id: 'c-1', name: '你好', updatedAt: 1700000100 });
 
